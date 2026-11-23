@@ -3,6 +3,14 @@
 All notable changes to DriveBackup. Version codes (`vc`) are Android
 `versionCode` values; release tags match the GitHub Releases.
 
+## [1.6-r8] - 2026-11-23 (vc7)
+
+### Added
+- **Version number on the main screen.** The app now shows its software
+  version at the top of the main screen, read from the installed package
+  at runtime (e.g. "1.6-r8 (vc7)"), so the displayed version always
+  matches the APK actually installed - nothing is hard-coded.
+
 ## [1.5-r7] - 2026-11-23 (vc6)
 
 ### Security

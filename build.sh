@@ -9,9 +9,9 @@ AJAR=$SDK/platforms/android-34/android.jar
 export JAVA_HOME=$(echo $TC/jdk-21*)
 export PATH=$JAVA_HOME/bin:$PATH
 SRC=$HOME/workspace/drive-backup/app/src/main
-VC=6
-VN=1.5-r7
-OUTAPK=$HOME/workspace/your_files/DriveBackup-v1-r7.apk
+VC=7
+VN=1.6-r8
+OUTAPK=$HOME/workspace/your_files/DriveBackup-v1-r8.apk
 OUT=$TC/out/drivebackup-work
 rm -rf "$OUT"; mkdir -p "$OUT/gen" "$OUT/classes" "$OUT/dex" "$(dirname "$OUTAPK")"
 cp -r "$SRC" "$OUT/src"

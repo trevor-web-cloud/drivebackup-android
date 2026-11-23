@@ -64,6 +64,16 @@ public class MainActivity extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(40, 40, 40, 40);
 
+        TextView versionTv = new TextView(this);
+        try {
+            android.content.pm.PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
+            versionTv.setText("Drive 備份 · 軟體版本：" + pi.versionName + "（vc" + pi.getLongVersionCode() + "）");
+        } catch (Exception e) {
+            versionTv.setText("Drive 備份 · 軟體版本：未知");
+        }
+        versionTv.setTextSize(16);
+        root.addView(versionTv);
+
         statusView = new TextView(this);
         statusView.setTextSize(15);
         root.addView(statusView);
