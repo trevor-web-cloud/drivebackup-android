@@ -112,6 +112,9 @@ public class Prefs {
     public String getLastSyncSummary() { return sp.getString("last_sync_summary", ""); }
     public void setLastSyncSummary(String v) { sp.edit().putString("last_sync_summary", v).apply(); }
 
+    public long getLastBootRescheduleMs() { return sp.getLong("last_boot_reschedule", 0); }
+    public void setLastBootRescheduleMs(long v) { sp.edit().putLong("last_boot_reschedule", v).apply(); }
+
     public String getPkceVerifier() { return sp.getString("pkce_verifier", ""); }
     public void setPkceVerifier(String v) { sp.edit().putString("pkce_verifier", v).apply(); }
 }

@@ -3,6 +3,22 @@
 All notable changes to DriveBackup. Version codes (`vc`) are Android
 `versionCode` values; release tags match the GitHub Releases.
 
+## [1.3-r5] - 2026-11-23 (vc4)
+
+### Added
+- **Reliable resume after reboot.** The boot receiver now also handles
+  `MY_PACKAGE_REPLACED` (app updates) and HTC's `QUICKBOOT_POWERON`, and
+  records when it last re-registered the schedule (shown on the status
+  screen as verifiable evidence).
+- **Post-boot catch-up sync.** In addition to the persisted 15-minute
+  periodic job, a one-off job now runs about one minute after boot
+  (Wi-Fi only), so backups resume promptly without opening the app.
+- **Battery-optimization exemption button.** The main screen shows whether
+  the app is exempt from battery optimization and can request the
+  exemption (`REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`), which keeps OEM
+  battery managers from killing the schedule after reboot. The status
+  screen shows the current state.
+
 ## [1.2-r4] - 2026-11-23 (vc3)
 
 ### Added

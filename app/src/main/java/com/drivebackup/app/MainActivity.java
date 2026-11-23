@@ -7,6 +7,8 @@ import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.PowerManager;
+import android.provider.Settings;
 import android.view.View;
 import android.widget.Button;
 import android.widget.CheckBox;
@@ -123,6 +125,30 @@ public class MainActivity extends Activity {
         });
         root.addView(autoBox);
 
+        Button batteryBtn = new Button(this);
+        batteryBtn.setText("允許背景執行（關閉電池最佳化，避免重開機後被系統清掉）");
+        batteryBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+                if (pm != null && pm.isIgnoringBatteryOptimizations(getPackageName())) {
+                    Toast.makeText(MainActivity.this, "已允許背景執行", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                try {
+                    Intent intent = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
+                    intent.setData(Uri.parse("package:" + getPackageName()));
+                    startActivity(intent);
+                } catch (Exception e) {
+                    try {
+                        startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+                    } catch (Exception e2) {
+                        Toast.makeText(MainActivity.this, "無法開啟設定，請到系統設定手動允許", Toast.LENGTH_LONG).show();
+                    }
+                }
+            }
+        });
+        root.addView(batteryBtn);
+
         root.addView(label("同步紀錄"));
         logView = new TextView(this);
         logView.setTextSize(13);
@@ -143,6 +169,14 @@ public class MainActivity extends Activity {
         StringBuilder sb = new StringBuilder();
         sb.append("帳號：").append(prefs.getAccountEmail().length() > 0 ? prefs.getAccountEmail() : "未登入").append("\n");
         sb.append("備份資料夾：").append(prefs.getMappings().length()).append(" 組\n");
+        long boot = prefs.getLastBootRescheduleMs();
+        if (boot > 0) {
+            String bootWhen = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(new Date(boot));
+            sb.append("上次開機自動重排：").append(bootWhen).append("\n");
+        }
+        PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+        boolean ignoring = pm != null && pm.isIgnoringBatteryOptimizations(getPackageName());
+        sb.append("背景執行：").append(ignoring ? "已允許（不受電池最佳化限制）" : "未允許（建議開啟下方按鈕）").append("\n");
         long last = prefs.getLastSyncMs();
         if (last > 0) {
             String when = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(new Date(last));
