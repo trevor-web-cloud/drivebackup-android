@@ -149,6 +149,19 @@ public class MainActivity extends Activity {
         });
         root.addView(batteryBtn);
 
+        Button autoStartBtn = new Button(this);
+        autoStartBtn.setText("開機自啟動設定（品牌系統需允許，重開機才免手動開程式）");
+        autoStartBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                boolean opened = AutoStartHelper.openAutoStartSettings(MainActivity.this);
+                Toast.makeText(MainActivity.this,
+                    opened ? "請在清單中找到 Drive備份 並允許自啟動"
+                           : "已開啟應用程式資訊頁，請找「自啟動」並允許",
+                    Toast.LENGTH_LONG).show();
+            }
+        });
+        root.addView(autoStartBtn);
+
         root.addView(label("同步紀錄"));
         logView = new TextView(this);
         logView.setTextSize(13);

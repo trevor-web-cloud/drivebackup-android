@@ -3,6 +3,18 @@
 All notable changes to DriveBackup. Version codes (`vc`) are Android
 `versionCode` values; release tags match the GitHub Releases.
 
+## [1.4-r6] - 2026-11-23 (vc5)
+
+### Added
+- **Autostart settings shortcut.** Many OEM systems (vivo/iQOO, Xiaomi,
+  OPPO, Huawei, ...) gate the BOOT_COMPLETED broadcast behind a per-app
+  autostart whitelist; without it, nothing wakes the app after reboot
+  until the user opens it once. The main screen now has an autostart
+  button that deep-links to the vendor's autostart management page
+  (nine known vendor pages are tried in order), falling back to the
+  app-info page. The grant itself must be made by the user in system
+  settings - no app can grant it programmatically.
+
 ## [1.3-r5] - 2026-11-23 (vc4)
 
 ### Added
