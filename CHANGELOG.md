@@ -3,6 +3,17 @@
 All notable changes to DriveBackup. Version codes (`vc`) are Android
 `versionCode` values; release tags match the GitHub Releases.
 
+## [1.7-r9] - 2026-11-23 (vc8)
+
+### Changed
+- **Collapsible section layout.** The main screen no longer shows
+  everything expanded: the sign-in, folders, sync and log areas are now
+  titled sections (with expand/collapse arrows) that open and close on
+  tap. The version line and the status summary stay always visible at
+  the top. Each section remembers its open/closed state across launches;
+  on first run the sign-in section starts open only when signed out, and
+  the log section starts closed.
+
 ## [1.6-r8] - 2026-11-23 (vc7)
 
 ### Added

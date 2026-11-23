@@ -59,6 +59,29 @@ public class MainActivity extends Activity {
         return tv;
     }
 
+    private void addSection(LinearLayout root, final String id, final String title,
+                              boolean defaultOpen, View... children) {
+        final TextView header = new TextView(this);
+        header.setTextSize(17);
+        header.setPadding(0, 30, 0, 10);
+        final LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        for (View v : children) body.addView(v);
+        boolean open = prefs.isSectionOpen(id, defaultOpen);
+        body.setVisibility(open ? View.VISIBLE : View.GONE);
+        header.setText((open ? "\u25BC " : "\u25B6 ") + title);
+        header.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                boolean nowOpen = body.getVisibility() != View.VISIBLE;
+                body.setVisibility(nowOpen ? View.VISIBLE : View.GONE);
+                header.setText((nowOpen ? "\u25BC " : "\u25B6 ") + title);
+                prefs.setSectionOpen(id, nowOpen);
+            }
+        });
+        root.addView(header);
+        root.addView(body);
+    }
+
     private void buildUi() {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -78,7 +101,6 @@ public class MainActivity extends Activity {
         statusView.setTextSize(15);
         root.addView(statusView);
 
-        root.addView(label("步驟 1 · 登入 Google 帳號"));
         Button signInBtn = new Button(this);
         signInBtn.setText("以 Google 登入（開啟瀏覽器授權）");
         signInBtn.setOnClickListener(new View.OnClickListener() {
@@ -90,13 +112,12 @@ public class MainActivity extends Activity {
                 }
             }
         });
-        root.addView(signInBtn);
+        addSection(root, "signin", "步驟 1 · 登入 Google 帳號",
+            prefs.getRefreshToken().isEmpty(), signInBtn);
 
-        root.addView(label("步驟 2 · 備份資料夾（可新增多組，各自對應一個 Drive 資料夾）"));
         driveFolderInput = new EditText(this);
         driveFolderInput.setHint("新一組的 Drive 資料夾名稱（例如：手機備份、相機）");
         driveFolderInput.setSingleLine(true);
-        root.addView(driveFolderInput);
         Button pickBtn = new Button(this);
         pickBtn.setText("選擇本機資料夾並新增一組");
         pickBtn.setOnClickListener(new View.OnClickListener() {
@@ -107,12 +128,11 @@ public class MainActivity extends Activity {
                 startActivityForResult(intent, REQ_PICK_FOLDER);
             }
         });
-        root.addView(pickBtn);
         mappingsList = new LinearLayout(this);
         mappingsList.setOrientation(LinearLayout.VERTICAL);
-        root.addView(mappingsList);
+        addSection(root, "folders", "步驟 2 · 備份資料夾（可新增多組）", true,
+            driveFolderInput, pickBtn, mappingsList);
 
-        root.addView(label("步驟 3 · 同步（備份型：本機刪除不刪雲端 · 僅 Wi-Fi · 大檔可續傳）"));
         Button syncBtn = new Button(this);
         syncBtn.setText("立即同步（長按＝忽略 Wi-Fi 強制同步）");
         syncBtn.setOnClickListener(new View.OnClickListener() {
@@ -121,7 +141,6 @@ public class MainActivity extends Activity {
         syncBtn.setOnLongClickListener(new View.OnLongClickListener() {
             @Override public boolean onLongClick(View v) { startSync(true); return true; }
         });
-        root.addView(syncBtn);
 
         CheckBox autoBox = new CheckBox(this);
         autoBox.setText("自動同步（每 15 分鐘，僅 Wi-Fi）");
@@ -133,7 +152,6 @@ public class MainActivity extends Activity {
                 else SyncScheduler.cancel(MainActivity.this);
             }
         });
-        root.addView(autoBox);
 
         Button batteryBtn = new Button(this);
         batteryBtn.setText("允許背景執行（關閉電池最佳化，避免重開機後被系統清掉）");
@@ -157,7 +175,6 @@ public class MainActivity extends Activity {
                 }
             }
         });
-        root.addView(batteryBtn);
 
         Button autoStartBtn = new Button(this);
         autoStartBtn.setText("開機自啟動設定（品牌系統需允許，重開機才免手動開程式）");
@@ -170,12 +187,12 @@ public class MainActivity extends Activity {
                     Toast.LENGTH_LONG).show();
             }
         });
-        root.addView(autoStartBtn);
+        addSection(root, "sync", "步驟 3 · 同步（備份型 · 僅 Wi-Fi · 大檔可續傳）", true,
+            syncBtn, autoBox, batteryBtn, autoStartBtn);
 
-        root.addView(label("同步紀錄"));
         logView = new TextView(this);
         logView.setTextSize(13);
-        root.addView(logView);
+        addSection(root, "log", "同步紀錄", false, logView);
 
         ScrollView scroll = new ScrollView(this);
         scroll.addView(root);
