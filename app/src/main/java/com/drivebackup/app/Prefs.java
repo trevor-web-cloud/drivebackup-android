@@ -91,11 +91,31 @@ public class Prefs {
         setMappings(arr);
     }
 
-    public String getAccessToken() { return sp.getString("access_token", ""); }
-    public void setAccessToken(String v) { sp.edit().putString("access_token", v).apply(); }
+    // Secrets (tokens, PKCE verifier) are stored Keystore-encrypted.
+    // Legacy plaintext values are migrated to encrypted form on first read.
+    private String getSecret(String key) {
+        String v = sp.getString(key, "");
+        if (v == null || v.isEmpty()) return "";
+        if (SecureStore.isEncrypted(v)) {
+            String plain = SecureStore.decrypt(v);
+            if (plain == null) { sp.edit().remove(key).apply(); return ""; } // key invalidated -> re-login
+            return plain;
+        }
+        putSecret(key, v); // migrate plaintext -> encrypted
+        return v;
+    }
 
-    public String getRefreshToken() { return sp.getString("refresh_token", ""); }
-    public void setRefreshToken(String v) { sp.edit().putString("refresh_token", v).apply(); }
+    private void putSecret(String key, String value) {
+        if (value == null || value.isEmpty()) { sp.edit().remove(key).apply(); return; }
+        String enc = SecureStore.encrypt(value);
+        sp.edit().putString(key, enc != null ? enc : value).apply();
+    }
+
+    public String getAccessToken() { return getSecret("access_token"); }
+    public void setAccessToken(String v) { putSecret("access_token", v); }
+
+    public String getRefreshToken() { return getSecret("refresh_token"); }
+    public void setRefreshToken(String v) { putSecret("refresh_token", v); }
 
     public long getTokenExpiryMs() { return sp.getLong("token_expiry", 0); }
     public void setTokenExpiryMs(long v) { sp.edit().putLong("token_expiry", v).apply(); }
@@ -115,6 +135,6 @@ public class Prefs {
     public long getLastBootRescheduleMs() { return sp.getLong("last_boot_reschedule", 0); }
     public void setLastBootRescheduleMs(long v) { sp.edit().putLong("last_boot_reschedule", v).apply(); }
 
-    public String getPkceVerifier() { return sp.getString("pkce_verifier", ""); }
-    public void setPkceVerifier(String v) { sp.edit().putString("pkce_verifier", v).apply(); }
+    public String getPkceVerifier() { return getSecret("pkce_verifier"); }
+    public void setPkceVerifier(String v) { putSecret("pkce_verifier", v); }
 }

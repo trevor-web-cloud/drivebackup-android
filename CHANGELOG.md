@@ -3,6 +3,18 @@
 All notable changes to DriveBackup. Version codes (`vc`) are Android
 `versionCode` values; release tags match the GitHub Releases.
 
+## [1.5-r7] - 2026-11-23 (vc6)
+
+### Security
+- **Tokens are now encrypted at rest.** Access token, refresh token and
+  the transient PKCE verifier are stored encrypted with AES-256-GCM,
+  using a key generated and held in the Android Keystore (the key never
+  leaves the device's secure storage). Previously they were plaintext in
+  the app's private preferences. Existing plaintext values are migrated
+  to encrypted form automatically on first read after upgrade - no
+  re-login needed. If the Keystore key is ever invalidated, the stored
+  value is dropped and the user simply signs in again once.
+
 ## [1.4-r6] - 2026-11-23 (vc5)
 
 ### Added
