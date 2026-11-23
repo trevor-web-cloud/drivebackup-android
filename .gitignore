@@ -1,0 +1,8 @@
+# Internal deployment log (contains local project identifiers) - not published
+DEPLOY.md
+# Internal Chinese spec - the public README is the English one
+SPEC-zh.md
+# Homepage / privacy-policy site is published from its own repository
+site/
+# Build outputs
+*.apk

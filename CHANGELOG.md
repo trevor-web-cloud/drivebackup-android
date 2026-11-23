@@ -1,0 +1,64 @@
+# Changelog
+
+All notable changes to DriveBackup. Version codes (`vc`) are Android
+`versionCode` values; release tags match the GitHub Releases.
+
+## [1.2-r4] - 2026-11-23 (vc3)
+
+### Added
+- **Resumable uploads.** Uploads now use Drive resumable-upload sessions
+  with 8 MiB chunks. Session URIs and file fingerprints are persisted
+  (`upload_sessions.json`); after an interruption, the next sync queries
+  the server for the received byte offset and resumes from there. Expired
+  sessions (HTTP 404/410) are restarted automatically. Progress is logged
+  for files of 16 MiB and larger.
+- **Multiple folder mappings.** Any number of local folders can be backed
+  up, each mapped to its own Drive folder (created automatically at sync
+  time). Mappings can be added and removed individually; removing one
+  never deletes anything in Drive.
+
+### Changed
+- The single-mapping configuration from earlier releases is migrated
+  automatically to the first mapping; sign-in and folder grants carry over.
+- Sync state keys are prefixed per mapping so mappings stay independent.
+
+## [1.0.1-r3] - 2026-11-23 (vc2)
+
+### Fixed
+- **Sign-in blocked with `400 invalid_request`** ("doesn't comply with
+  Google's OAuth 2.0 policy for keeping apps secure"). Root cause: an
+  Android-type OAuth client ID only accepts authorization flows started
+  through Google Play services and rejects the browser + custom-scheme
+  flow this app uses. Switched to an iOS-type OAuth client (public client,
+  PKCE, reversed-client-ID redirect scheme), embedded the client ID, and
+  removed the manual "paste your Client ID" step.
+
+### Added
+- **Upload de-duplication.** When local state has no record of a file
+  (new phone, reinstall, new mapping), the target Drive folder is checked
+  for a same-name file first; if its MD5 matches, the file is adopted
+  into local state without re-uploading. If content differs, the existing
+  Drive file is updated instead of creating a same-name duplicate.
+
+## [1.0-v1-r2] - 2026-11-23 (vc1)
+
+### Changed
+- **De-identification.** Package renamed from a personal-name-based id to
+  the neutral `com.drivebackup.app` (sources, manifest, OAuth redirect
+  scheme). Verified zero personal-identifier hits in the rebuilt APK.
+
+## [1.0-v1] - 2026-11-23 (vc1)
+
+### Added
+- Initial release.
+- Pick a local folder via the Storage Access Framework (persisted grant);
+  recursive one-way backup to a chosen Google Drive folder.
+- Backup semantics: local deletions never propagate to Drive.
+- Change detection by size + modification time, confirmed by MD5.
+- OAuth 2.0 authorization-code flow with PKCE through the system browser;
+  `drive.file` scope only; automatic token refresh.
+- Automatic sync via JobScheduler every 15 minutes on unmetered
+  (Wi-Fi) networks, re-registered after boot; manual sync with a
+  long-press option to bypass the Wi-Fi check.
+- Framework-only implementation (no third-party dependencies); Drive
+  REST API v3 over `HttpURLConnection`.

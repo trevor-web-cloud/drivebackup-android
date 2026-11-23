@@ -1,0 +1,276 @@
+package com.drivebackup.app;
+
+import android.content.ContentResolver;
+import android.content.Context;
+import android.database.Cursor;
+import android.net.Uri;
+import android.provider.DocumentsContract;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.security.MessageDigest;
+import java.util.HashMap;
+import java.util.Map;
+
+/**
+ * One-way backup sync: local SAF trees -> Google Drive folders.
+ * r4: multiple folder mappings; resumable chunked uploads.
+ * Backup semantics (user decision 2026-11-23): local deletions NEVER
+ * propagate to Drive. Only new and changed files are uploaded.
+ * Change detection: size+mtime quick check, MD5 confirms.
+ * State keys are "<mappingId>|<relPath>" so mappings stay independent.
+ */
+public class SyncEngine {
+    public interface Listener {
+        void onLog(String line);
+        void onDone(Summary summary);
+    }
+
+    public static class Summary {
+        public int scanned = 0;
+        public int uploaded = 0;
+        public int updated = 0;
+        public int skipped = 0;
+        public int failed = 0;
+        public String toString() {
+            return "掃描 " + scanned + " · 上傳 " + uploaded + " · 更新 " + updated
+                + " · 未變 " + skipped + " · 失敗 " + failed;
+        }
+    }
+
+    private final Context ctx;
+    private final Prefs prefs;
+    private final DriveClient drive;
+    private final Map<String, String> folderIdCache = new HashMap<String, String>();
+    private JSONObject state;
+    private Uri treeUri;
+    private String mappingId;
+    private String mappingRootDriveId;
+
+    public SyncEngine(Context ctx) {
+        this.ctx = ctx.getApplicationContext();
+        this.prefs = new Prefs(this.ctx);
+        this.drive = new DriveClient(this.ctx);
+    }
+
+    public Summary sync(Listener listener) throws Exception {
+        JSONArray mappings = prefs.getMappings();
+        if (mappings.length() == 0) throw new Exception("尚未新增任何備份資料夾");
+        loadState();
+        Summary summary = new Summary();
+        for (int i = 0; i < mappings.length(); i++) {
+            JSONObject m = mappings.optJSONObject(i);
+            if (m == null) continue;
+            mappingId = m.optString("id", "m" + i);
+            String driveName = m.optString("driveName", "");
+            treeUri = Uri.parse(m.optString("treeUri", ""));
+            String cachedId = m.optString("driveId", "");
+            mappingRootDriveId = cachedId.length() > 0
+                ? cachedId : drive.ensureFolderPath("root", driveName);
+            if (!mappingRootDriveId.equals(cachedId)) {
+                prefs.updateMappingDriveId(mappingId, mappingRootDriveId);
+            }
+            if (listener != null) listener.onLog("同步資料夾 → Drive「" + driveName + "」");
+            folderIdCache.clear();
+            folderIdCache.put("", mappingRootDriveId);
+            String rootDocId = DocumentsContract.getTreeDocumentId(treeUri);
+            walk(rootDocId, "", summary, listener);
+            saveState();
+        }
+        prefs.setLastSyncMs(System.currentTimeMillis());
+        prefs.setLastSyncSummary(summary.toString());
+        if (listener != null) listener.onDone(summary);
+        return summary;
+    }
+
+    private void walk(String parentDocId, String relDir, Summary summary, Listener listener) throws Exception {
+        ContentResolver cr = ctx.getContentResolver();
+        Uri childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId);
+        Cursor cursor = cr.query(childrenUri, new String[]{
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE,
+            DocumentsContract.Document.COLUMN_SIZE,
+            DocumentsContract.Document.COLUMN_LAST_MODIFIED
+        }, null, null, null);
+        if (cursor == null) throw new Exception("無法列出資料夾內容：" + relDir);
+        try {
+            while (cursor.moveToNext()) {
+                String docId = cursor.getString(0);
+                String name = cursor.getString(1);
+                String mime = cursor.getString(2);
+                if (name == null || docId == null) continue;
+                String rel = relDir.length() == 0 ? name : relDir + "/" + name;
+                if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
+                    walk(docId, rel, summary, listener);
+                } else {
+                    long size = cursor.isNull(3) ? -1 : cursor.getLong(3);
+                    long mtime = cursor.isNull(4) ? 0 : cursor.getLong(4);
+                    summary.scanned++;
+                    try {
+                        syncFile(docId, name, mime, size, mtime, rel, relDir, summary, listener);
+                    } catch (Exception e) {
+                        summary.failed++;
+                        if (listener != null) listener.onLog("失敗 " + rel + "：" + e.getMessage());
+                    }
+                }
+            }
+        } finally {
+            cursor.close();
+        }
+    }
+
+    private void syncFile(String docId, String name, String mime, long size, long mtime,
+                          String rel, String relDir, Summary summary, final Listener listener) throws Exception {
+        final Uri docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId);
+        String stateKey = mappingId + "|" + rel;
+        JSONObject prev = state.optJSONObject(stateKey);
+        String prevDriveId = prev != null ? prev.optString("driveId", "") : "";
+        if (prev != null && prev.optLong("size", -2) == size && prev.optLong("mtime", -1) == mtime
+                && prevDriveId.length() > 0) {
+            summary.skipped++;
+            return;
+        }
+        String md5 = md5Of(docUri);
+        if (prev != null && md5.equals(prev.optString("md5", "")) && prevDriveId.length() > 0) {
+            prev.put("mtime", mtime);
+            state.put(stateKey, prev);
+            summary.skipped++;
+            return;
+        }
+        String parentId = ensureRemoteFolder(relDir);
+        // Dedupe (r3): adopt a same-name Drive file whose content already
+        // matches (another phone / reinstall), instead of duplicating it.
+        if (prevDriveId.length() == 0) {
+            JSONObject existing = drive.findFileInFolder(parentId, name);
+            if (existing != null) {
+                String existingId = existing.optString("id", "");
+                if (md5.equals(existing.optString("md5Checksum", ""))) {
+                    JSONObject entry = new JSONObject();
+                    entry.put("size", size);
+                    entry.put("mtime", mtime);
+                    entry.put("md5", md5);
+                    entry.put("driveId", existingId);
+                    state.put(stateKey, entry);
+                    summary.skipped++;
+                    if (listener != null) listener.onLog("已在雲端 " + rel);
+                    return;
+                }
+                prevDriveId = existingId;
+            }
+        }
+        String driveId;
+        boolean isUpdate = prevDriveId.length() > 0;
+        if (size >= 0) {
+            // Resumable chunked upload (r4).
+            final String logRel = rel;
+            driveId = drive.uploadResumable(stateKey, parentId, prevDriveId, name, mime,
+                size, mtime,
+                new DriveClient.StreamFactory() {
+                    @Override public InputStream openAt(long offset) throws Exception {
+                        return openAtOffset(docUri, offset);
+                    }
+                },
+                new DriveClient.ProgressListener() {
+                    private int lastPct = -10;
+                    @Override public void onProgress(long sent, long total) {
+                        if (listener == null || total < 16 * 1024 * 1024) return;
+                        int pct = (int) (sent * 100 / total);
+                        if (pct >= lastPct + 10 || sent == total) {
+                            lastPct = pct;
+                            listener.onLog("上傳中 " + logRel + " " + pct + "%");
+                        }
+                    }
+                });
+        } else {
+            // Size unknown from provider: fall back to one-shot upload.
+            InputStream in = ctx.getContentResolver().openInputStream(docUri);
+            if (in == null) throw new Exception("無法讀取檔案");
+            try {
+                if (isUpdate) {
+                    drive.updateMedia(prevDriveId, mime, in);
+                    driveId = prevDriveId;
+                } else {
+                    driveId = drive.uploadNew(parentId, name, mime, in, -1);
+                }
+            } finally {
+                in.close();
+            }
+        }
+        if (isUpdate) {
+            summary.updated++;
+            if (listener != null) listener.onLog("更新 " + rel);
+        } else {
+            summary.uploaded++;
+            if (listener != null) listener.onLog("上傳 " + rel);
+        }
+        JSONObject entry = new JSONObject();
+        entry.put("size", size);
+        entry.put("mtime", mtime);
+        entry.put("md5", md5);
+        entry.put("driveId", driveId);
+        state.put(stateKey, entry);
+    }
+
+    /** Opens the document stream positioned at offset (skip, then read-discard). */
+    private InputStream openAtOffset(Uri uri, long offset) throws Exception {
+        InputStream in = ctx.getContentResolver().openInputStream(uri);
+        if (in == null) return null;
+        long remaining = offset;
+        while (remaining > 0) {
+            long skipped = in.skip(remaining);
+            if (skipped <= 0) {
+                byte[] buf = new byte[65536];
+                int n = in.read(buf, 0, (int) Math.min(buf.length, remaining));
+                if (n < 0) { in.close(); throw new Exception("檔案長度不足以跳至 offset"); }
+                skipped = n;
+            }
+            remaining -= skipped;
+        }
+        return in;
+    }
+
+    private String ensureRemoteFolder(String relDir) throws Exception {
+        String cached = folderIdCache.get(relDir);
+        if (cached != null) return cached;
+        String id = drive.ensureFolderPath(mappingRootDriveId, relDir);
+        folderIdCache.put(relDir, id);
+        return id;
+    }
+
+    private String md5Of(Uri uri) throws Exception {
+        MessageDigest md = MessageDigest.getInstance("MD5");
+        InputStream in = ctx.getContentResolver().openInputStream(uri);
+        if (in == null) throw new Exception("無法讀取檔案（MD5）");
+        try {
+            byte[] buf = new byte[65536];
+            int n;
+            while ((n = in.read(buf)) > 0) md.update(buf, 0, n);
+        } finally {
+            in.close();
+        }
+        byte[] digest = md.digest();
+        StringBuilder sb = new StringBuilder();
+        for (byte b : digest) sb.append(String.format("%02x", b & 0xff));
+        return sb.toString();
+    }
+
+    private File stateFile() { return new File(ctx.getFilesDir(), "sync_state.json"); }
+
+    private void loadState() throws Exception {
+        File f = stateFile();
+        if (!f.exists()) { state = new JSONObject(); return; }
+        FileInputStream in = new FileInputStream(f);
+        try { state = new JSONObject(DriveClient.readAll(in)); } finally { in.close(); }
+        // Legacy r3 state keys had no mapping prefix; leave them orphaned
+        // (dedupe check will re-adopt the Drive files without re-upload).
+    }
+
+    private void saveState() throws Exception {
+        FileOutputStream out = new FileOutputStream(stateFile());
+        try { out.write(state.toString().getBytes("UTF-8")); } finally { out.close(); }
+    }
+}

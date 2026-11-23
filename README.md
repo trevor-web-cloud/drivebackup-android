@@ -1,0 +1,75 @@
+# DriveBackup
+
+One-way folder backup from an Android phone to your own Google Drive.
+
+Pick one or more local folders; DriveBackup uploads new and changed files to
+matching folders in your Google Drive. It is a **backup**, not a mirror:
+deleting a file on the phone never deletes the copy in Drive.
+
+## Features
+
+- **Multiple folder mappings** — each local folder maps to its own Drive
+  folder; mappings can be added or removed independently.
+- **Resumable uploads** — Drive resumable-upload sessions with 8 MiB chunks.
+  An interrupted upload resumes from the server-reported byte offset on the
+  next run instead of restarting from zero.
+- **No duplicate uploads** — change detection by size + modification time,
+  confirmed by MD5. If a file already exists in Drive with identical content
+  (for example after switching phones or reinstalling), it is adopted into
+  the local state instead of being uploaded again.
+- **Wi-Fi only** — automatic sync runs on unmetered networks only
+  (JobScheduler, every 15 minutes, re-registered on boot). A manual sync can
+  be forced with a long press.
+- **Minimal scope** — OAuth 2.0 with PKCE and the `drive.file` scope only:
+  the app can access nothing in Drive except files and folders it created.
+- **No dependencies** — framework-only Android app (no AndroidX, no Google
+  Play services SDK). Drive REST API v3 is called directly over HTTPS.
+
+## How sign-in works
+
+The app signs in through the system browser using an **iOS-type** OAuth
+client ID (embedded in `OAuthHelper.java`). This is deliberate: an
+Android-type client ID rejects plain browser authorization flows
+(on-device error `400 invalid_request`, "doesn't comply with Google's
+OAuth 2.0 policy"), while the iOS-type public client with its
+reversed-client-ID redirect scheme is the documented pattern for
+browser-based PKCE flows. The client ID of a native app is a public
+identifier, not a secret.
+
+To use your own Google Cloud project instead:
+
+1. Create a project and enable the **Google Drive API**.
+2. Configure the OAuth consent screen (External) and publish it
+   (Testing mode expires refresh tokens after 7 days). Publishing requires
+   a homepage URL and a privacy policy URL; the ones used by the reference
+   deployment live in the separate `drivebackup` site repository.
+3. Create an **iOS-type** OAuth client with bundle ID `com.drivebackup.app`.
+4. Put its client ID in `OAuthHelper.CLIENT_ID`, set the redirect scheme in
+   `AndroidManifest.xml` to the reversed client ID, and rebuild.
+
+## Build
+
+Framework-only manual build (aapt2 → javac → d8 → zipalign → apksigner),
+the same route used because the Gradle daemon is unreliable in the build
+environment used for this project:
+
+```sh
+./build.sh   # writes DriveBackup-v1-r4.apk to ~/workspace/your_files/
+```
+
+Requires a JDK 21 and Android SDK platform 34 under `~/workspace/toolchain`
+(paths are set at the top of `build.sh`).
+
+- Package: `com.drivebackup.app`
+- minSdk 30, targetSdk 34
+
+## Privacy
+
+No analytics, no ads, no servers. Files travel directly from the device to
+the user's own Google Drive over HTTPS. OAuth tokens and sync state are
+stored in the app's private storage on the device.
+Privacy policy: https://trevor-web-cloud.github.io/drivebackup/privacy.html
+
+## Changelog
+
+See [CHANGELOG.md](CHANGELOG.md).
