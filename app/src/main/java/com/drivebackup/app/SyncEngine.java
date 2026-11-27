@@ -13,7 +13,9 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.security.MessageDigest;
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * One-way backup sync: local SAF trees -> Google Drive folders.
@@ -22,6 +24,10 @@ import java.util.Map;
  * propagate to Drive. Only new and changed files are uploaded.
  * Change detection: size+mtime quick check, MD5 confirms.
  * State keys are "<mappingId>|<relPath>" so mappings stay independent.
+ * r10: single-flight lock - sync() runs at most one instance process-wide
+ * (manual sync and the JobScheduler service share this class). Before r10
+ * an overlapping manual + scheduled run each saw the same not-yet-uploaded
+ * state and created a duplicate Drive file for every new file.
  */
 public class SyncEngine {
     public interface Listener {
@@ -56,7 +62,26 @@ public class SyncEngine {
         this.drive = new DriveClient(this.ctx);
     }
 
+    /** Thrown when a sync is already running; callers should treat this as
+     *  "skipped", not as a failure. */
+    public static class AlreadyRunningException extends Exception {
+        public AlreadyRunningException() { super("同步進行中"); }
+    }
+
+    private static final AtomicBoolean RUNNING = new AtomicBoolean(false);
+
     public Summary sync(Listener listener) throws Exception {
+        if (!RUNNING.compareAndSet(false, true)) {
+            throw new AlreadyRunningException();
+        }
+        try {
+            return syncLocked(listener);
+        } finally {
+            RUNNING.set(false);
+        }
+    }
+
+    private Summary syncLocked(Listener listener) throws Exception {
         JSONArray mappings = prefs.getMappings();
         if (mappings.length() == 0) throw new Exception("尚未新增任何備份資料夾");
         loadState();
@@ -270,7 +295,21 @@ public class SyncEngine {
     }
 
     private void saveState() throws Exception {
+        // r10 hardening: merge this run's entries over the on-disk state
+        // instead of blindly overwriting it, so a state file written by
+        // anything else in the meantime is never silently rolled back.
+        JSONObject merged = new JSONObject();
+        File f = stateFile();
+        if (f.exists()) {
+            FileInputStream in = new FileInputStream(f);
+            try { merged = new JSONObject(DriveClient.readAll(in)); } finally { in.close(); }
+        }
+        Iterator<String> keys = state.keys();
+        while (keys.hasNext()) {
+            String k = keys.next();
+            merged.put(k, state.get(k));
+        }
         FileOutputStream out = new FileOutputStream(stateFile());
-        try { out.write(state.toString().getBytes("UTF-8")); } finally { out.close(); }
+        try { out.write(merged.toString().getBytes("UTF-8")); } finally { out.close(); }
     }
 }

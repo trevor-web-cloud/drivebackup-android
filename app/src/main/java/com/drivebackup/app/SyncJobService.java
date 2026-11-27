@@ -25,6 +25,10 @@ public class SyncJobService extends JobService {
                         return;
                     }
                     new SyncEngine(SyncJobService.this).sync(null);
+                } catch (SyncEngine.AlreadyRunningException e) {
+                    // Another sync (manual or scheduled) is already doing
+                    // the work; skipping is success, not a failure.
+                    needsReschedule = false;
                 } catch (Exception e) {
                     needsReschedule = true;
                 }

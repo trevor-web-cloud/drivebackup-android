@@ -324,6 +324,8 @@ public class MainActivity extends Activity {
                         @Override public void onLog(final String line) { uiLog(line); }
                         @Override public void onDone(SyncEngine.Summary s) { uiLog("完成：" + s.toString()); }
                     });
+                } catch (SyncEngine.AlreadyRunningException e) {
+                    uiLog("同步進行中，已略過本次");
                 } catch (Exception e) {
                     uiLog("同步失敗：" + e.getMessage());
                 } finally {

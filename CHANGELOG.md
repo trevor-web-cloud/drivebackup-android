@@ -3,6 +3,20 @@
 All notable changes to DriveBackup. Version codes (`vc`) are Android
 `versionCode` values; release tags match the GitHub Releases.
 
+## [1.8-r10] - 2026-11-27 (vc9)
+
+### Fixed
+- **Duplicate uploads when syncs overlap.** Manual sync and the
+  15-minute scheduled sync could run at the same time; each engine read
+  the same not-yet-uploaded state and created its own Drive copy, so
+  every new file landed twice (observed 2026-11-27: 11 new photos,
+  22 files). Sync is now single-flight process-wide: a second caller
+  is skipped cleanly ("already running" is treated as success by the
+  scheduler and shown as a skip, not a failure, in the UI).
+- **State file writes are merge-safe.** saveState() now merges this
+  run's entries over the on-disk state instead of overwriting it
+  wholesale, so records written in the meantime are never rolled back.
+
 ## [1.7-r9] - 2026-11-23 (vc8)
 
 ### Changed
