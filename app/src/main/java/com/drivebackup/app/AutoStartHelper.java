@@ -63,8 +63,10 @@ public class AutoStartHelper {
         // OPPO / realme (ColorOS)
         {"com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity"},
         {"com.oppo.safe", "com.oppo.safe.permission.startup.StartupAppListActivity"},
-        // Huawei / Honor
+        // Huawei / Honor (EMUI-era package)
         {"com.huawei.systemmanager", "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity"},
+        // Honor (MagicOS package, after the Huawei split)
+        {"com.hihonor.systemmanager", "com.hihonor.systemmanager.startupmgr.ui.StartupNormalAppListActivity"},
         // ASUS
         {"com.asus.mobilemanager", "com.asus.mobilemanager.entry.FunctionActivity"},
         // OnePlus

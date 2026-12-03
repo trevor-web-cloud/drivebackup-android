@@ -13,6 +13,7 @@
         <package android:name="com.coloros.safecenter" />
         <package android:name="com.oppo.safe" />
         <package android:name="com.huawei.systemmanager" />
+        <package android:name="com.hihonor.systemmanager" />
         <package android:name="com.asus.mobilemanager" />
         <package android:name="com.oneplus.security" />
     </queries>

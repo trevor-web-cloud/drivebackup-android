@@ -40,6 +40,12 @@ All notable changes to DriveBackup. Version codes (`vc`) are Android
   on the app-info page, and the sync section now shows the manual
   path (Settings > Apps > Special app access > Autostart, plus
   Battery > Background power management > Unrestricted).
+  Coverage completion (same day): added the Honor MagicOS candidate
+  (com.hihonor.systemmanager) and its <queries> entry — the last
+  documented vendor autostart page not yet in the chain. Boot-side
+  mechanisms were audited complete: BOOT_COMPLETED,
+  MY_PACKAGE_REPLACED and QUICKBOOT_POWERON receivers, a persisted
+  JobScheduler job, and the battery-optimization exemption request.
 
 ## [1.8-r10] - 2026-11-27 (vc9)
 
