@@ -32,6 +32,14 @@ All notable changes to DriveBackup. Version codes (`vc`) are Android
   fallback, the button now also tries three routes to the Settings
   app's Special app access list (which hosts the Autostart entry on
   Funtouch OS 14), with outcomes recorded in the sync log as well.
+  On-device result: SpecialAccessActivity and the action returned
+  ActivityNotFoundException; SubSettings exists but is not exported
+  (SecurityException). Final rebuild (definitive): conclusion is that
+  no third-party-callable deep link to the autostart list exists on
+  Funtouch OS 14; the fallback toast no longer claims a toggle exists
+  on the app-info page, and the sync section now shows the manual
+  path (Settings > Apps > Special app access > Autostart, plus
+  Battery > Background power management > Unrestricted).
 
 ## [1.8-r10] - 2026-11-27 (vc9)
 

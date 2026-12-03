@@ -40,7 +40,15 @@ import android.provider.Settings;
  * Autostart entry on Funtouch OS 14): the Settings$SpecialAccess
  * activity, SubSettings with the special-access fragment, and the
  * MANAGE_SPECIAL_APP_ACCESSES action. Outcomes are recorded in
- * lastReport like everything else.
+ * lastReport like everything else. On-device result (final):
+ * SpecialAccessActivity and the action returned
+ * ActivityNotFoundException; SubSettings exists but returned
+ * SecurityException (not exported). Conclusion, evidence-locked: on
+ * Funtouch OS 14 (V2104) no third-party-callable deep link to the
+ * autostart list exists; the button falls back to the app-info page
+ * and the UI shows the manual path (Settings > Apps > Special app
+ * access > Autostart). The candidate chain is kept for other brands,
+ * where the documented pages do exist.
  */
 public class AutoStartHelper {
 

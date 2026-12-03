@@ -184,12 +184,17 @@ public class MainActivity extends Activity {
                 appendLog("自啟動跳轉：" + AutoStartHelper.lastReport);
                 Toast.makeText(MainActivity.this,
                     opened ? "請在清單中找到 Drive備份 並允許自啟動"
-                           : "已開啟應用程式資訊頁，請找「自啟動」並允許",
+                           : "無法直達自啟動清單，請依下方路徑手動設定",
                     Toast.LENGTH_LONG).show();
             }
         });
+        TextView autoStartHint = new TextView(this);
+        autoStartHint.setTextSize(13);
+        autoStartHint.setText("無法直達時請手動設定：設定 → 應用程式 → 特殊應用程式存取權"
+            + " → 自動啟動 → 允許「Drive 備份」；另至 電池 → 背景耗電管理 設為「無限制」。"
+            + "（vivo Funtouch OS 14 已實機證實：自啟動頁無第三方可呼叫的入口，僅能手動前往。）");
         addSection(root, "sync", "步驟 3 · 同步（備份型 · 僅 Wi-Fi · 大檔可續傳）", true,
-            syncBtn, autoBox, batteryBtn, autoStartBtn);
+            syncBtn, autoBox, batteryBtn, autoStartBtn, autoStartHint);
 
         logView = new TextView(this);
         logView.setTextSize(13);
