@@ -181,6 +181,7 @@ public class MainActivity extends Activity {
         autoStartBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 boolean opened = AutoStartHelper.openAutoStartSettings(MainActivity.this);
+                appendLog("自啟動跳轉：" + AutoStartHelper.lastReport);
                 Toast.makeText(MainActivity.this,
                     opened ? "請在清單中找到 Drive備份 並允許自啟動"
                            : "已開啟應用程式資訊頁，請找「自啟動」並允許",

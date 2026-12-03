@@ -22,6 +22,11 @@ All notable changes to DriveBackup. Version codes (`vc`) are Android
   added the documented iQOO AddWhiteListActivity candidate. On-device
   reference: Funtouch OS 14 (V2104), where the autostart list lives
   under Settings > Apps > Special app access > Autostart.
+  Second same-day rebuild (diagnostic): added the iQOO BgStartUpManager
+  candidate (no "Activity" suffix) and per-attempt diagnostics — every
+  candidate's outcome (OK or exception type) is written to the sync log
+  so a failed run shows whether the vendor pages do not exist under
+  those names or exist but are not exported on this ROM.
 
 ## [1.8-r10] - 2026-11-27 (vc9)
 
