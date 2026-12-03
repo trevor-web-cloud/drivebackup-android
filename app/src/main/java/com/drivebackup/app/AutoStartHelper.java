@@ -56,7 +56,15 @@ import android.provider.Settings;
  * ManageApplications fragment with arguments
  * {classname=com.android.settings.Settings$SelfStartListActivity}.
  * That Settings activity — named by the device itself, absent from
- * every published candidate list — is now tried first.
+ * every published candidate list — is now tried first. On-device
+ * verdict (final, 2026-12-03): it exists but returns
+ * SecurityException — not exported. Every route to the autostart
+ * list on Funtouch OS 14 is now accounted for with device evidence:
+ * the vendor activities do not exist, and both real doors (this
+ * activity and SubSettings) exist but are locked against third-party
+ * callers. The chain stays as-is: on other brands and builds these
+ * pages are reachable, and here each attempt fails fast and falls
+ * back gracefully.
  */
 public class AutoStartHelper {
 

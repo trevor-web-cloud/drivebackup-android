@@ -51,6 +51,12 @@ All notable changes to DriveBackup. Version codes (`vc`) are Android
   ManageApplications fragment inside SubSettings, with arguments
   {classname=com.android.settings.Settings$SelfStartListActivity}.
   That device-named Settings activity is now the first candidate.
+  On-device verdict (final): Settings$SelfStartListActivity exists
+  but returns SecurityException — not exported. With that, every
+  route to the autostart list on Funtouch OS 14 is accounted for by
+  device evidence: vendor activities absent, both real doors locked.
+  This build is the definitive r11; behavior is unchanged from the
+  previous rebuild (documentation of the verdict only).
 
 ## [1.8-r10] - 2026-11-27 (vc9)
 
