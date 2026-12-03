@@ -49,10 +49,22 @@ import android.provider.Settings;
  * and the UI shows the manual path (Settings > Apps > Special app
  * access > Autostart). The candidate chain is kept for other brands,
  * where the documented pages do exist.
+ *
+ * r11 fix, part 5 (on-device harvest): an ADB probe captured on the
+ * V2104 while the autostart list was in the foreground (mCurrentFocus
+ * = SubSettings, fragment resumed) shows the page is the
+ * ManageApplications fragment with arguments
+ * {classname=com.android.settings.Settings$SelfStartListActivity}.
+ * That Settings activity — named by the device itself, absent from
+ * every published candidate list — is now tried first.
  */
 public class AutoStartHelper {
 
     private static final String[][] CANDIDATES = {
+        // vivo Funtouch OS 14 (harvested on-device, V2104, 2026-12-03):
+        // the autostart list is a ManageApplications fragment inside
+        // SubSettings whose arguments name this Settings activity.
+        {"com.android.settings", "com.android.settings.Settings$SelfStartListActivity"},
         // vivo / iQOO
         {"com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.BgStartUpManagerActivity"},
         {"com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.BgStartUpManager"},

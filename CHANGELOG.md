@@ -46,6 +46,11 @@ All notable changes to DriveBackup. Version codes (`vc`) are Android
   mechanisms were audited complete: BOOT_COMPLETED,
   MY_PACKAGE_REPLACED and QUICKBOOT_POWERON receivers, a persisted
   JobScheduler job, and the battery-optimization exemption request.
+  Fourth same-day rebuild: an ADB probe captured on the V2104 with
+  the autostart list in the foreground shows the page is the
+  ManageApplications fragment inside SubSettings, with arguments
+  {classname=com.android.settings.Settings$SelfStartListActivity}.
+  That device-named Settings activity is now the first candidate.
 
 ## [1.8-r10] - 2026-11-27 (vc9)
 
