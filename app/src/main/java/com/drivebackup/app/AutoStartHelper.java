@@ -28,11 +28,19 @@ import android.provider.Settings;
  *
  * r11 fix, part 3 (diagnostic rebuild, Funtouch OS 14 / V2104): every
  * attempt is recorded in lastReport (component + exception type) so a
- * failed run is evidence, not a guess: ActivityNotFoundException means
- * the page does not exist under that name on this ROM;
- * SecurityException means it exists but is not exported to third-party
- * apps, in which case no deep link can reach it at all. Also added the
- * documented iQOO BgStartUpManager (no "Activity" suffix) candidate.
+ * failed run is evidence, not a guess. On-device result: every vendor
+ * candidate returned ActivityNotFoundException — on this ROM the
+ * vendor autostart activities do not exist under any known name; the
+ * autostart list is hosted by the Settings app under Special app
+ * access instead.
+ *
+ * r11 fix, part 4 (final experiment, user-approved): before falling
+ * back to the app-info page, also try three routes to the Settings
+ * app's "Special app access" list (the page that contains the
+ * Autostart entry on Funtouch OS 14): the Settings$SpecialAccess
+ * activity, SubSettings with the special-access fragment, and the
+ * MANAGE_SPECIAL_APP_ACCESSES action. Outcomes are recorded in
+ * lastReport like everything else.
  */
 public class AutoStartHelper {
 
@@ -58,11 +66,14 @@ public class AutoStartHelper {
     /** Per-attempt diagnostic of the most recent openAutoStartSettings() call. */
     public static String lastReport = "";
 
+    private static String shortName(String cls) {
+        return cls.substring(cls.lastIndexOf('.') + 1);
+    }
+
     /** Returns true when a vendor autostart page was opened. */
     public static boolean openAutoStartSettings(Context ctx) {
         StringBuilder report = new StringBuilder();
         for (String[] c : CANDIDATES) {
-            String shortName = c[1].substring(c[1].lastIndexOf('.') + 1);
             try {
                 Intent intent = new Intent();
                 intent.setComponent(new ComponentName(c[0], c[1]));
@@ -70,13 +81,18 @@ public class AutoStartHelper {
                 intent.putExtra("packageName", ctx.getPackageName());
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 ctx.startActivity(intent);
-                report.append(shortName).append("=OK");
+                report.append(shortName(c[1])).append("=OK");
                 lastReport = report.toString();
                 return true;
             } catch (Exception e) {
-                report.append(shortName).append("=")
+                report.append(shortName(c[1])).append("=")
                       .append(e.getClass().getSimpleName()).append("; ");
             }
+        }
+        // Final experiment: routes to Settings > Apps > Special app access.
+        if (trySpecialAccess(ctx, report)) {
+            lastReport = report.toString();
+            return true;
         }
         // Fallback: app-info page, where most systems expose the toggle nearby.
         try {
@@ -89,6 +105,49 @@ public class AutoStartHelper {
             report.append("fallback=").append(e.getClass().getSimpleName());
         }
         lastReport = report.toString();
+        return false;
+    }
+
+    private static boolean trySpecialAccess(Context ctx, StringBuilder report) {
+        // 1) Dedicated Settings activity for the special-access list.
+        try {
+            Intent intent = new Intent();
+            intent.setComponent(new ComponentName("com.android.settings",
+                    "com.android.settings.Settings$SpecialAccessSettingsActivity"));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            ctx.startActivity(intent);
+            report.append("SpecialAccessActivity=OK");
+            return true;
+        } catch (Exception e) {
+            report.append("SpecialAccessActivity=")
+                  .append(e.getClass().getSimpleName()).append("; ");
+        }
+        // 2) SubSettings hosting the special-access fragment.
+        try {
+            Intent intent = new Intent();
+            intent.setComponent(new ComponentName("com.android.settings",
+                    "com.android.settings.SubSettings"));
+            intent.putExtra(":settings:show_fragment",
+                    "com.android.settings.applications.SpecialAccessSettings");
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            ctx.startActivity(intent);
+            report.append("SubSettingsFrag=OK");
+            return true;
+        } catch (Exception e) {
+            report.append("SubSettingsFrag=")
+                  .append(e.getClass().getSimpleName()).append("; ");
+        }
+        // 3) Action-based route.
+        try {
+            Intent intent = new Intent("android.settings.action.MANAGE_SPECIAL_APP_ACCESSES");
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            ctx.startActivity(intent);
+            report.append("SpecialAccessAction=OK");
+            return true;
+        } catch (Exception e) {
+            report.append("SpecialAccessAction=")
+                  .append(e.getClass().getSimpleName()).append("; ");
+        }
         return false;
     }
 }

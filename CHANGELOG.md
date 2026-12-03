@@ -26,7 +26,12 @@ All notable changes to DriveBackup. Version codes (`vc`) are Android
   candidate (no "Activity" suffix) and per-attempt diagnostics — every
   candidate's outcome (OK or exception type) is written to the sync log
   so a failed run shows whether the vendor pages do not exist under
-  those names or exist but are not exported on this ROM.
+  those names or exist but are not exported on this ROM. On-device
+  result: every vendor candidate returned ActivityNotFoundException.
+  Third same-day rebuild (final experiment): before the app-info
+  fallback, the button now also tries three routes to the Settings
+  app's Special app access list (which hosts the Autostart entry on
+  Funtouch OS 14), with outcomes recorded in the sync log as well.
 
 ## [1.8-r10] - 2026-11-27 (vc9)
 
