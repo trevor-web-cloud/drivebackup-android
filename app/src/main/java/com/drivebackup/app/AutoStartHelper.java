@@ -14,14 +14,23 @@ import android.provider.Settings;
  * to the vendor's autostart settings page, falling back to the app-info
  * page when no known page opens on this device.
  *
- * r11 fix: do NOT gate on PackageManager.resolveActivity(). Since
- * Android 11, package visibility makes resolveActivity() return null
- * for vendor packages not declared in <queries>, even when the activity
- * exists and can be launched directly. On the user's vivo phone every
- * candidate was skipped that way and the button fell back to the
- * app-info page, which has no autostart toggle. Launch each candidate
- * directly instead and treat "no exception" as success; the manifest
- * also declares <queries> for the candidate packages as a second net.
+ * r11 fix, part 1: do NOT gate on PackageManager.resolveActivity().
+ * Since Android 11, package visibility makes resolveActivity() return
+ * null for vendor packages not declared in <queries>, even when the
+ * activity exists and can be launched directly. On the user's vivo
+ * phone every candidate was skipped that way and the button fell back
+ * to the app-info page, which has no autostart toggle. Launch each
+ * candidate directly instead and treat "no exception" as success; the
+ * manifest also declares <queries> for the candidate packages.
+ *
+ * r11 fix, part 2 (same-day rebuild after on-device test): the vivo
+ * SoftPermissionDetailActivity candidate was removed. It launches
+ * successfully but lands on a per-app permission page, not the
+ * autostart list, and its "success" stopped the chain before better
+ * candidates could run. Added the documented iQOO AddWhiteListActivity
+ * candidate instead. On Funtouch OS 14 the autostart list itself lives
+ * under Settings > Apps > Special app access > Autostart; the vivo
+ * BgStartUpManagerActivity remains the first candidate for it.
  */
 public class AutoStartHelper {
 
@@ -29,7 +38,7 @@ public class AutoStartHelper {
         // vivo / iQOO
         {"com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.BgStartUpManagerActivity"},
         {"com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.BgStartUpManagerActivity"},
-        {"com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.SoftPermissionDetailActivity"},
+        {"com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity"},
         // Xiaomi / Redmi / POCO
         {"com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity"},
         // OPPO / realme (ColorOS)

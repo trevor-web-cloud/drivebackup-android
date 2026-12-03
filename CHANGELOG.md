@@ -15,6 +15,13 @@ All notable changes to DriveBackup. Version codes (`vc`) are Android
   moves to the next candidate), and the manifest declares `<queries>`
   for the vendor permission-manager packages as a second net. No new
   permissions; the permission set is identical to r10.
+  Same-day rebuild (asset replaced in place, still vc10 / 1.9-r11):
+  removed the vivo SoftPermissionDetailActivity candidate — it opens a
+  per-app permission page rather than the autostart list, and its
+  "success" stopped the chain before better candidates could run — and
+  added the documented iQOO AddWhiteListActivity candidate. On-device
+  reference: Funtouch OS 14 (V2104), where the autostart list lives
+  under Settings > Apps > Special app access > Autostart.
 
 ## [1.8-r10] - 2026-11-27 (vc9)
 
