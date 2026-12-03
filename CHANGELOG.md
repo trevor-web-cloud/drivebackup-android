@@ -3,6 +3,19 @@
 All notable changes to DriveBackup. Version codes (`vc`) are Android
 `versionCode` values; release tags match the GitHub Releases.
 
+## [1.9-r11] - 2026-12-03 (vc10)
+
+### Fixed
+- **Autostart-settings button now reaches the vendor page on vivo.**
+  The button gated every candidate on `PackageManager.resolveActivity()`,
+  which since Android 11 returns null for vendor packages not declared
+  in `<queries>` — on the user's vivo phone all candidates were skipped
+  and the button fell back to the app-info page, which has no autostart
+  toggle. Candidates are now launched directly (a failed launch just
+  moves to the next candidate), and the manifest declares `<queries>`
+  for the vendor permission-manager packages as a second net. No new
+  permissions; the permission set is identical to r10.
+
 ## [1.8-r10] - 2026-11-27 (vc9)
 
 ### Fixed
