@@ -230,6 +230,14 @@ public class MainActivity extends Activity {
         } else {
             sb.append("上次同步：尚無");
         }
+        // r12: show the latest attempt outcome (success/failure/skip) so a
+        // stalled backup is visible instead of silently doing nothing.
+        long attempt = prefs.getLastAttemptMs();
+        if (attempt > 0) {
+            String attemptWhen = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(new Date(attempt));
+            sb.append("\n上次嘗試：").append(attemptWhen)
+              .append("（").append(prefs.getLastResult()).append("）");
+        }
         statusView.setText(sb.toString());
     }
 
@@ -331,7 +339,12 @@ public class MainActivity extends Activity {
                         @Override public void onDone(SyncEngine.Summary s) { uiLog("完成：" + s.toString()); }
                     });
                 } catch (SyncEngine.AlreadyRunningException e) {
-                    uiLog("同步進行中，已略過本次");
+                    long heldMin = e.heldMs / 60000;
+                    String msg = "同步進行中，已略過本次（該輪已執行 " + heldMin + " 分鐘）";
+                    if (heldMin >= 30) {
+                        msg += "；疑似卡住，建議強制停止 App 後重開再試";
+                    }
+                    uiLog(msg);
                 } catch (Exception e) {
                     uiLog("同步失敗：" + e.getMessage());
                 } finally {

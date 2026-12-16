@@ -3,6 +3,27 @@
 All notable changes to DriveBackup. Version codes (`vc`) are Android
 `versionCode` values; release tags match the GitHub Releases.
 
+## [1.10-r12] - 2026-12-16 (vc11)
+
+### Fixed
+- **Sync could stall forever with no visible error.** The OAuth token
+  refresh (`DriveClient.postForm`) set no connect/read timeout — the
+  only request in the app without one — so a hung connection held the
+  single-flight lock indefinitely and every later scheduled or manual
+  run was skipped as "already running". On the user's phone no sync
+  completed for 19 days (2026-11-27 to 2026-12-16) and the UI showed
+  no error, because the scheduled path recorded nothing: failures and
+  skips (non-Wi-Fi, no mapping, not signed in) returned silently, and
+  `last_sync` only updates on success. `postForm` now uses a 30 s
+  connect / 60 s read timeout like the other requests.
+- **Every attempt is now recorded and shown.** Scheduled and manual
+  runs write the attempt time and outcome (success / failure with
+  message / skip with reason) to prefs; the main screen shows
+  「上次嘗試」under「上次同步」. A run skipped because another sync is
+  in progress records how long that run has held the lock, and the
+  manual-sync log flags a run held for 30+ minutes as likely stuck
+  (force-stop and reopen to clear it).
+
 ## [1.9-r11] - 2026-12-03 (vc10)
 
 ### Fixed

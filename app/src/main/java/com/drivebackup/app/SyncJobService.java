@@ -17,17 +17,36 @@ public class SyncJobService extends JobService {
                 boolean needsReschedule = false;
                 try {
                     Prefs prefs = new Prefs(SyncJobService.this);
-                    if (!prefs.isAutoSync()) { jobFinished(params, false); return; }
-                    if (!isOnWifi()) { jobFinished(params, false); return; }
-                    if (prefs.getMappings().length() == 0
-                            || prefs.getRefreshToken().length() == 0) {
+                    // r12: record every scheduled attempt and its outcome;
+                    // silent returns hid a 19-day stall from the user.
+                    if (!prefs.isAutoSync()) {
+                        prefs.recordAttempt("跳過：自動同步已關閉");
+                        jobFinished(params, false);
+                        return;
+                    }
+                    if (!isOnWifi()) {
+                        prefs.recordAttempt("跳過：非 Wi-Fi");
+                        jobFinished(params, false);
+                        return;
+                    }
+                    if (prefs.getMappings().length() == 0) {
+                        prefs.recordAttempt("跳過：尚未新增備份資料夾");
+                        jobFinished(params, false);
+                        return;
+                    }
+                    if (prefs.getRefreshToken().length() == 0) {
+                        prefs.recordAttempt("跳過：尚未登入 Google");
                         jobFinished(params, false);
                         return;
                     }
                     new SyncEngine(SyncJobService.this).sync(null);
                 } catch (SyncEngine.AlreadyRunningException e) {
                     // Another sync (manual or scheduled) is already doing
-                    // the work; skipping is success, not a failure.
+                    // the work; skipping is success, not a failure. Record
+                    // the held duration so a hung run stays visible.
+                    new Prefs(SyncJobService.this).recordAttempt(
+                        "跳過：已有同步進行中（該輪已執行 "
+                        + (e.heldMs / 60000) + " 分鐘）");
                     needsReschedule = false;
                 } catch (Exception e) {
                     needsReschedule = true;

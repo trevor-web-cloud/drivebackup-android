@@ -50,6 +50,11 @@ public class DriveClient {
 
     static JSONObject postForm(String urlStr, String formBody) throws Exception {
         HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+        // r12: token refresh must time out like every other request.
+        // Without this, a hung connection held the sync single-flight
+        // lock forever and every later run was silently skipped.
+        conn.setConnectTimeout(30000);
+        conn.setReadTimeout(60000);
         conn.setRequestMethod("POST");
         conn.setDoOutput(true);
         conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");

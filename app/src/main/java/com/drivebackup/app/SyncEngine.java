@@ -65,18 +65,42 @@ public class SyncEngine {
     /** Thrown when a sync is already running; callers should treat this as
      *  "skipped", not as a failure. */
     public static class AlreadyRunningException extends Exception {
-        public AlreadyRunningException() { super("同步進行中"); }
+        /** How long the current run has held the lock, in milliseconds. */
+        public final long heldMs;
+        public AlreadyRunningException(long heldMs) {
+            super("同步進行中");
+            this.heldMs = heldMs;
+        }
     }
 
     private static final AtomicBoolean RUNNING = new AtomicBoolean(false);
+    // r12: when the current run took the lock, so a hung ("zombie") run is
+    // observable instead of silently blocking every later attempt.
+    private static volatile long runningSinceMs = 0;
+
+    /** Milliseconds the current run has held the lock; 0 if none. */
+    public static long runningHeldMs() {
+        long since = runningSinceMs;
+        return since > 0 ? Math.max(0, System.currentTimeMillis() - since) : 0;
+    }
 
     public Summary sync(Listener listener) throws Exception {
         if (!RUNNING.compareAndSet(false, true)) {
-            throw new AlreadyRunningException();
+            throw new AlreadyRunningException(runningHeldMs());
         }
+        runningSinceMs = System.currentTimeMillis();
         try {
-            return syncLocked(listener);
+            Summary summary = syncLocked(listener);
+            prefs.recordAttempt("成功：" + summary.toString());
+            return summary;
+        } catch (Exception e) {
+            String msg = e.getMessage();
+            if (msg == null || msg.length() == 0) msg = e.getClass().getSimpleName();
+            if (msg.length() > 300) msg = msg.substring(0, 300);
+            prefs.recordAttempt("失敗：" + msg);
+            throw e;
         } finally {
+            runningSinceMs = 0;
             RUNNING.set(false);
         }
     }

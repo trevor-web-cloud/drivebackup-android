@@ -132,6 +132,19 @@ public class Prefs {
     public String getLastSyncSummary() { return sp.getString("last_sync_summary", ""); }
     public void setLastSyncSummary(String v) { sp.edit().putString("last_sync_summary", v).apply(); }
 
+    // r12: every sync attempt (scheduled or manual, success, failure or
+    // skip) is recorded so a stalled backup is visible on the main screen
+    // instead of failing silently. last_result is a short human-readable
+    // outcome: "成功：…", "失敗：…" or "跳過：…".
+    public long getLastAttemptMs() { return sp.getLong("last_attempt_ms", 0); }
+    public String getLastResult() { return sp.getString("last_result", ""); }
+    public void recordAttempt(String result) {
+        sp.edit()
+            .putLong("last_attempt_ms", System.currentTimeMillis())
+            .putString("last_result", result == null ? "" : result)
+            .apply();
+    }
+
     public boolean isSectionOpen(String id, boolean defaultOpen) { return sp.getBoolean("ui_section_" + id, defaultOpen); }
     public void setSectionOpen(String id, boolean open) { sp.edit().putBoolean("ui_section_" + id, open).apply(); }
 
