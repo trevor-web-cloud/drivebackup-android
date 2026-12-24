@@ -3,6 +3,54 @@
 All notable changes to DriveBackup. Version codes (`vc`) are Android
 `versionCode` values; release tags match the GitHub Releases.
 
+## [1.11-r13-fix3] - 2026-12-24 (vc15)
+
+### Fixed
+- **PikPak auth wire format proven with rclone; Basic now goes
+  first.** On device, r13-fix2 reported
+  `combined=400 basic=401 bearer=401` — every mode failed. To find
+  the real wire format, rclone v1.60.1 on the Osaka secondary host
+  listed `dav.pikpak.ai` read-only with `--dump headers` (rclone
+  itself masks the Authorization value as `XXXX`; only header names
+  were read: one `Authorization`, `Depth`, `Referer`, rclone
+  User-Agent, PROPFIND, HTTP 207), then config variants were run
+  on-host with only exit codes leaving the machine: full
+  user+pass+bearer_token exit 0, **user+pass with bearer_token
+  removed exit 0**, bearer-only 401, user+bearer without password
+  401. Conclusion: PikPak WebDAV accepts a single Basic
+  `account:password` header and the token never goes on the wire;
+  the three fields stay required in settings (user ruling), but
+  combined dual-header auth is not how the server works. Mode order
+  is now `basic` (rclone-proven) -> `basic-token` (Basic with the
+  token as the password, covering swapped password/token fields)
+  -> `bearer` -> `combined` (last resort), still falling through on
+  401/400 and remembering the first mode that works. A device
+  `basic=401` therefore means the password field does not match
+  that WebDAV client's password on the PikPak page (or the fields
+  are swapped, which `basic-token` now covers). Password input is
+  also trimmed of surrounding whitespace.
+
+## [1.11-r13-fix2] - 2026-12-24 (vc14)
+
+### Fixed
+- **PikPak test connection failed with HTTP 400 on device.** Root
+  cause (assessment, not yet device-confirmed): the combined auth
+  mode sends two `Authorization` headers and the PikPak gateway
+  (`stgw`) rejects the duplicate header with 400 Bad Request; the
+  fallback to Basic-only/Bearer-only only triggered on 401, and 400
+  was mistaken for a successful mode, so the fallback never ran.
+  This is consistent with rclone working with account+password+token
+  in its config while actually sending Basic only. Fix: 401 **and**
+  400 now fall through to the next auth mode, only a non-401/400
+  response marks a mode verified, and when every mode fails the error
+  carries a per-mode status summary (e.g.
+  `combined=400 basic=401 bearer=401`, no credentials) so a screenshot
+  is enough to diagnose. A genuine business 400 now costs two extra
+  tries; accepted.
+- Login dialog: the account field now hints it must match the
+  username on the PikPak WebDAV page, and a remote root containing
+  spaces shows a "prefer no spaces" hint (saving still allowed).
+
 ## [1.11-r13-fix1] - 2026-12-24 (vc13)
 
 ### Added
@@ -31,7 +79,7 @@ All notable changes to DriveBackup. Version codes (`vc`) are Android
   together (single-user: one credential set, one remote root, no
   account switching). The primary mode sends two Authorization headers
   on every request — Basic base64(account:password) and Bearer token
-  ("combined"); on HTTP 401 it falls back to Basic-only, then
+  ("combined"); on HTTP 401/400 it falls back to Basic-only, then
   Bearer-only, once each, and remembers the mode that succeeded for
   the rest of the run. Test connection reports which mode succeeded.
 - **WebDAV limitations:** no standard resumable upload (an interrupted

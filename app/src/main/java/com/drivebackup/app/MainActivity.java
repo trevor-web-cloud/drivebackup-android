@@ -433,6 +433,7 @@ public class MainActivity extends Activity {
             prefs.getWebDavEndpoint(), false);
         final EditText userInput = dialogField(form, "帳號",
             prefs.getWebDavUser(), false);
+        userInput.setHint("須與 PikPak WebDAV 頁面用戶名一致");
         boolean hasPassword = prefs.getWebDavPassword().length() > 0;
         boolean hasToken = prefs.getWebDavToken().length() > 0;
         final EditText passwordInput = dialogField(form, "密碼",
@@ -443,6 +444,20 @@ public class MainActivity extends Activity {
         tokenInput.setHint(hasToken ? "已儲存，留空不變更" : "Bearer token（必填）");
         final EditText rootInput = dialogField(form, "遠端根資料夾",
             prefs.getWebDavRoot(), false);
+        final TextView rootWarn = new TextView(this);
+        rootWarn.setTextSize(13);
+        form.addView(rootWarn);
+        rootInput.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence c, int a, int b, int d) { }
+            @Override public void onTextChanged(CharSequence c, int a, int b, int d) {
+                rootWarn.setText(c.toString().contains(" ")
+                    ? "提示：根資料夾含空格，建議不用空格（仍可儲存）" : "");
+            }
+            @Override public void afterTextChanged(android.text.Editable e) { }
+        });
+        if (prefs.getWebDavRoot().contains(" ")) {
+            rootWarn.setText("提示：根資料夾含空格，建議不用空格（仍可儲存）");
+        }
         final TextView resultView = new TextView(this);
         resultView.setTextSize(14);
         resultView.setPadding(0, 16, 0, 0);

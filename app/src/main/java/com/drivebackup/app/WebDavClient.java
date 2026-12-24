@@ -31,14 +31,21 @@ import org.w3c.dom.NodeList;
  * desktop test harness against a mock server.
  *
  * Authentication (user ruling 2026-12-24): account, password and token
- * are all required together. The primary mode ("combined") sends two
- * Authorization headers on every request: Basic base64(account:password)
- * and Bearer <token>. On HTTP 401 it falls back to Basic-only, then
- * Bearer-only, once each. The first mode that succeeds (any non-401
- * response) is remembered for the life of this client instance, so a
- * sync run does not repeat the failing modes for every file; a new
- * instance starts from combined again. Single-user by design: one
- * credential set, one remote root, no account switching.
+ * are all required together in the settings. On the wire, r13-fix3
+ * follows the format proven against dav.pikpak.ai on 2026-12-24 with
+ * rclone v1.60.1 on the Osaka secondary host: a single Authorization
+ * header, Basic base64(account:password); removing bearer_token from
+ * the rclone config still listed successfully (exit 0), while
+ * bearer-only and user+bearer without password both got 401, so the
+ * token is not sent on the wire. Mode order: "basic" (rclone-proven)
+ * first, then "basic-token" (Basic with the token as the password,
+ * covering swapped password/token fields), then "bearer", then
+ * "combined" (two Authorization headers; the PikPak gateway answered
+ * that with 400 on device in r13-fix1, kept only as a last resort).
+ * HTTP 401/400 falls through to the next mode. The first mode that
+ * succeeds (any non-401/400 response) is remembered for the life of
+ * this client instance; a new instance starts from basic again.
+ * Single-user by design: one credential set, one remote root.
  *
  * Backup semantics live in SyncEngine; this class never deletes remote
  * files. Uploads go to a temporary "<name>.part-<ts>" name first and are
@@ -74,7 +81,7 @@ public class WebDavClient {
     public static class TestResult {
         public int httpCode;
         public boolean rootExists;
-        public String authMode; // combined / basic / bearer
+        public String authMode; // basic / basic-token / bearer / combined
         public String message;
     }
 
@@ -100,7 +107,7 @@ public class WebDavClient {
         if (!ep.endsWith("/")) ep = ep + "/";
         this.endpoint = ep;
         this.user = user == null ? "" : user.trim();
-        this.password = password == null ? "" : password;
+        this.password = password == null ? "" : password.trim();
         this.token = token == null ? "" : token.trim();
         String r = root == null ? "" : root.trim();
         while (r.startsWith("/")) r = r.substring(1);
@@ -149,6 +156,9 @@ public class WebDavClient {
     private static class Response {
         int code;
         String body = "";
+        // Per-mode status summary when every mode failed, e.g.
+        // "basic=401 basic-token=401 ..." (diagnostics, no secrets).
+        String authSummary = "";
     }
 
     /**
@@ -163,19 +173,28 @@ public class WebDavClient {
                              ProgressListener progress) throws Exception {
         java.util.List<String> modes = new java.util.ArrayList<String>();
         if (verifiedAuthMode != null) modes.add(verifiedAuthMode);
-        String[] order = {"combined", "basic", "bearer"};
+        String[] order = {"basic", "basic-token", "bearer", "combined"};
         for (String mode : order) {
             if (!modes.contains(mode) && modeFeasible(mode)) modes.add(mode);
         }
         Response r = null;
+        StringBuilder summary = new StringBuilder();
         for (String mode : modes) {
             r = requestOnce(method, fullRelPath, extraHeaders, bodyFactory,
                 bodyLength, contentType, progress, mode);
-            if (r.code != 401) {
+            if (summary.length() > 0) summary.append(' ');
+            summary.append(mode).append('=').append(r.code);
+            // 401 = credentials rejected for this mode; 400 = gateway
+            // rejecting the request shape (duplicate Authorization
+            // headers, observed on device r13-fix1). Both fall through
+            // to the next mode; anything else means the mode works.
+            // A genuine business 400 therefore costs two extra tries.
+            if (r.code != 401 && r.code != 400) {
                 verifiedAuthMode = mode;
                 return r;
             }
         }
+        if (r != null) r.authSummary = summary.toString();
         return r;
     }
 
@@ -184,6 +203,7 @@ public class WebDavClient {
             return user.length() > 0 && password.length() > 0 && token.length() > 0;
         }
         if ("basic".equals(mode)) return user.length() > 0 && password.length() > 0;
+        if ("basic-token".equals(mode)) return user.length() > 0 && token.length() > 0;
         return token.length() > 0;
     }
 
@@ -221,10 +241,12 @@ public class WebDavClient {
             head.append("Host: ").append(host);
             if (uri.getPort() > 0) head.append(':').append(port);
             head.append("\r\n");
-            head.append("User-Agent: DriveBackup/1.11-r13\r\n");
+            head.append("User-Agent: DriveBackup/1.11-r13-fix3\r\n");
             head.append("Connection: close\r\n");
-            if ("combined".equals(authMode) || "basic".equals(authMode)) {
-                String cred = user + ":" + password;
+            if ("combined".equals(authMode) || "basic".equals(authMode)
+                    || "basic-token".equals(authMode)) {
+                String cred = user + ":"
+                    + ("basic-token".equals(authMode) ? token : password);
                 String b64 = java.util.Base64.getEncoder()
                     .encodeToString(cred.getBytes(StandardCharsets.UTF_8));
                 head.append("Authorization: Basic ").append(b64).append("\r\n");
@@ -377,6 +399,7 @@ public class WebDavClient {
         else if (r.code == 429) hint = "（請求過於頻繁，稍後再試）";
         else if (r.code == 507) hint = "（雲端空間不足）";
         return new WebDavException(what + " HTTP " + r.code + hint
+            + (r.authSummary.length() > 0 ? "（各認證模式：" + r.authSummary + "）" : "")
             + (snippet(r.body).length() > 0 ? "：" + snippet(r.body) : ""), r.code);
     }
 

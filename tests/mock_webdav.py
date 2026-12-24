@@ -35,20 +35,28 @@ def bearer_ok(headers):
     return any(v == "Bearer goodtoken"
                for v in headers.get_all("Authorization") or [])
 
-def auth_ok(headers):
-    """alice: combined/basic/bearer all accepted when credentials right.
-    basiconly: combined rejected, basic accepted (fallback test).
-    beareronly: combined+basic rejected, bearer accepted."""
+def auth_result(headers):
+    """0 = ok, else HTTP code to reject with.
+    alice: combined/basic/bearer all accepted when credentials right.
+    basiconly: combined 401, basic accepted (fallback test).
+    gw400: combined 400 (gateway rejecting duplicate Authorization
+    headers, as observed on device), basic accepted."""
     mode = auth_mode(headers)
     COUNTS[mode] += 1
     user = basic_user(headers)
     if mode == "combined":
-        return user == "alice:secret" and bearer_ok(headers)
+        if user.startswith("gw400:"):
+            return 400
+        return 0 if user == "alice:secret" and bearer_ok(headers) else 401
     if mode == "basic":
-        return user in ("alice:secret", "basiconly:secret")
+        return 0 if user in ("alice:secret", "basiconly:secret",
+                              "gw400:secret", "tokpass:goodtoken") else 401
     if mode == "bearer":
-        return bearer_ok(headers)
-    return False
+        return 0 if bearer_ok(headers) else 401
+    return 401
+
+def auth_ok(headers):
+    return auth_result(headers) == 0
 
 class H(BaseHTTPRequestHandler):
     def log_message(self, *args):
@@ -63,8 +71,10 @@ class H(BaseHTTPRequestHandler):
         if body:
             self.wfile.write(body)
     def _guard(self):
-        if not auth_ok(self.headers):
-            self._send(401, b"unauthorized")
+        code = auth_result(self.headers)
+        if code != 0:
+            self._send(code, b"unauthorized" if code == 401
+                       else b"<html><body>400 Bad Request stgw</body></html>")
             return False
         return True
     def do_GET(self):

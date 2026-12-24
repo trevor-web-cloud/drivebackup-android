@@ -16,7 +16,13 @@ deleting a file on the phone never deletes the copy in Drive.
   destination gives dual backup. Login (endpoint/account/password/
   token — all three required together, single-user) is entered in an
   in-app dialog, secrets are Keystore-encrypted,
-  and only https endpoints are accepted. WebDAV uploads are not
+  and only https endpoints are accepted. Auth sends a single Basic
+  Authorization header first (the wire format proven with rclone
+  against dav.pikpak.ai on 2026-12-24: account+password alone lists
+  fine, the token is not sent), then Basic with the token as password
+  (swapped fields), Bearer-only, and combined last, falling through
+  on HTTP 401 or 400 (the PikPak gateway rejects duplicate Authorization
+  headers with 400). WebDAV uploads are not
   resumable and existing-file adoption is by size only.
 - **Resumable uploads** — Drive resumable-upload sessions with 8 MiB chunks.
   An interrupted upload resumes from the server-reported byte offset on the
