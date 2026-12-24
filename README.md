@@ -29,8 +29,8 @@ deleting a file on the phone never deletes the copy in Drive.
   failures retry 3 times with backoff, folder detection checks both
   `resourcetype` and the `href` trailing slash, post-upload size
   mismatches re-upload, and a leftover `<name>.part` is reported
-  to the sync log (`殘留暫存檔 <file>（<n> bytes）→ 整檔重傳（PikPak
-  上傳續傳不支援，實測 501）`) and re-uploaded whole. PikPak
+  to the sync log (the log line notes the leftover size and that PikPak upload
+  resume is unsupported, measured HTTP 501) and re-uploaded whole. PikPak
   evidence (2026-12-24, rclone WebDAV backend on the Osaka
   secondary, test files deleted): download Range supported
   (206 + `Content-Range` + `Accept-Ranges: bytes`, byte-exact);

@@ -28,10 +28,10 @@ All notable changes to DriveBackup. Version codes (`vc`) are Android
      is always re-uploaded whole. No Range probe and no
      Content-Range PUT is attempted (see evidence below).
 - **Leftover `.part` reaches the sync log** — one line per
-  leftover, e.g. `殘留暫存檔 <file>（<n> bytes）→ 整檔重傳（PikPak
-  上傳續傳不支援，實測 501）`, via a pure-Java
+  leftover, e.g. a line noting the leftover size and that PikPak upload resume
+  is unsupported (measured HTTP 501), via a pure-Java
   `WebDavClient.LogListener` wired by SyncEngine into the app
-  同步紀錄. Normal uploads stay quiet.
+  sync log. Normal uploads stay quiet.
 - Mock tests grow 29 -> 41 PASS (retry success/exhaustion/drop,
   both malformed-folder shapes, truncated-upload re-upload,
   leftover `.part` whole re-upload with zero Content-Range PUTs
@@ -53,16 +53,16 @@ All notable changes to DriveBackup. Version codes (`vc`) are Android
 ### Changed
 - **Destination label "Drive" renamed to "Google Drive".** The backup
   group list, the add-group toast and the sync log now read
-  Google Drive「name」 instead of Drive「name」, matching the step 2
-  checkbox wording. The app name (Drive 備份) and the internal
+  "Google Drive [name]" instead of "Drive [name]", matching the step 2
+  checkbox wording. The app name ("Drive Backup" in Chinese) and the internal
   destination value `drive` are unchanged, so existing mappings keep
   working.
 
 ## [1.11-r13-fix6] - 2026-12-24 (vc18)
 
 ### Added
-- **Delete login data in step 1.** Two new buttons, 刪除 Google
-  登入資料 and 刪除 PikPak 登入資料, each behind a confirmation
+- **Delete login data in step 1.** Two new buttons, "Delete Google login data" and
+  "Delete PikPak login data" (labels in Chinese in the app), each behind a confirmation
   dialog explaining that the affected destination stops syncing
   until sign-in is repeated, while backup groups and cloud files
   are kept. With nothing stored, the button just toasts that there
@@ -81,7 +81,8 @@ All notable changes to DriveBackup. Version codes (`vc`) are Android
 ### Changed
 - **Step 2 destinations are two independent checkboxes.** The single
   "back up to PikPak (unchecked = Google Drive)" toggle is replaced by
-  備份到 Google Drive and 備份到 PikPak WebDAV, both checked by
+  "Back up to Google Drive" and "Back up to PikPak WebDAV"
+  (labels in Chinese in the app), both checked by
   default, so dual backup is one add instead of adding the same folder
   twice. Each checked destination creates its own mapping (same local
   folder, same remote name); with neither checked the add buttons
@@ -93,7 +94,7 @@ All notable changes to DriveBackup. Version codes (`vc`) are Android
 
 ### Added
 - **Rename a backup group's remote folder.** Each group row now has
-  a 改名 button next to 移除, opening a dialog prefilled with the
+  a Rename button next to Remove (labels in Chinese in the app), opening a dialog prefilled with the
   current name (validated: non-empty after trim, no `/`). Rename
   changes only the mapping's remote name; the mapping id and every
   sync-state key stay, so unchanged files keep being skipped and
@@ -159,7 +160,8 @@ All notable changes to DriveBackup. Version codes (`vc`) are Android
 ### Added
 - **fix1: one-tap DCIM entry (camera photos + videos).** Scoped
   storage forbids reading DCIM without a grant, so the new
-  「新增 DCIM（相機照片＋影片）」button opens the SAF tree picker
+  "Add DCIM (camera photos + videos)" button (label in Chinese
+  in the app) opens the SAF tree picker
   pre-navigated to `primary:DCIM` (`EXTRA_INITIAL_URI`); the user
   confirms once and the persistable grant makes later syncs
   pick-free. The destination follows the Drive/PikPak checkbox,
@@ -208,7 +210,7 @@ All notable changes to DriveBackup. Version codes (`vc`) are Android
 - **Every attempt is now recorded and shown.** Scheduled and manual
   runs write the attempt time and outcome (success / failure with
   message / skip with reason) to prefs; the main screen shows
-  「上次嘗試」under「上次同步」. A run skipped because another sync is
+  "last attempt" under "last sync" (labels in Chinese in the app). A run skipped because another sync is
   in progress records how long that run has held the lock, and the
   manual-sync log flags a run held for 30+ minutes as likely stuck
   (force-stop and reopen to clear it).
