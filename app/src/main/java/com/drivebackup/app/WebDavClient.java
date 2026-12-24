@@ -48,10 +48,41 @@ import org.w3c.dom.NodeList;
  * Single-user by design: one credential set, one remote root.
  *
  * Backup semantics live in SyncEngine; this class never deletes remote
- * files. Uploads go to a temporary "<name>.part-<ts>" name first and are
+ * files. Uploads go to a temporary "<name>.part" name first and are
  * MOVE-renamed into place, so an interrupted upload never leaves a
- * truncated file under the real name. Plain WebDAV has no standard
- * resumable upload: an interrupted large file restarts from zero.
+ * truncated file under the real name.
+ *
+ * r13-fix8 hardening (PikPak's official WebDAV is immature: folders
+ * occasionally render as files in Windows Explorer, connections fail
+ * at random):
+ * 1. Retry with backoff: connect failures, timeouts, HTTP 429 and
+ *    5xx are retried up to maxRetries times (delays 2s/5s/10s,
+ *    injectable for tests). A single file still failing after that
+ *    does not abort the batch (SyncEngine isolates per-file errors
+ *    and only records state on success, so the next scheduled run
+ *    re-uploads it).
+ * 2. Folder misjudgement guard: PROPFIND parsing treats a resource
+ *    as a collection when EITHER resourcetype contains <collection/>
+ *    OR the href ends with "/"; neither field is trusted alone.
+ * 3. Post-upload verification: after MOVE the remote size is checked
+ *    against the local size; a mismatch (or missing file) re-uploads
+ *    the whole file, within the same retry budget, instead of
+ *    reporting success on a truncated copy. (Size check existed
+ *    before fix8 but only threw; the re-upload is new.)
+ * 4. No upload resume (measured, not assumed): the temp name is
+ *    deterministic ("<name>.part"), so a leftover from an
+ *    interrupted upload is found next run and reported to the sync
+ *    log, but the file is always re-uploaded whole. PikPak
+ *    production evidence (2026-12-24, rclone WebDAV backend on the
+ *    Osaka secondary, test file deleted afterwards): download
+ *    Range IS supported (206 + Content-Range + Accept-Ranges:
+ *    bytes, bytes exact), but upload resume is NOT: a
+ *    Content-Range PUT answered 501 and wrote nothing, and
+ *    X-Update-Range answered 204 (false success) with the size
+ *    unchanged. Whole-file PUT is therefore the only upload path;
+ *    no Range probe or Content-Range PUT is ever attempted. The
+ *    post-upload size verification (item 3) stays, as it is what
+ *    catches false-success responses like that 204.
  *
  * The endpoint scheme is validated by the UI (https only); this class
  * itself accepts http so desktop tests can use a loopback mock server.
@@ -66,9 +97,17 @@ import org.w3c.dom.NodeList;
 public class WebDavClient {
     public static class WebDavException extends Exception {
         public final int httpCode;
+        /** True for transient failures worth retrying (no response,
+         *  unparsable response, post-upload size mismatch). */
+        public boolean retryable = false;
         public WebDavException(String msg, int httpCode) {
             super(msg);
             this.httpCode = httpCode;
+        }
+        public WebDavException(String msg, int httpCode, boolean retryable) {
+            super(msg);
+            this.httpCode = httpCode;
+            this.retryable = retryable;
         }
     }
 
@@ -93,6 +132,11 @@ public class WebDavClient {
         void onProgress(long sent, long total);
     }
 
+    /** Diagnostic lines (leftover .part report); no secrets. */
+    public interface LogListener {
+        void onLog(String line);
+    }
+
     private final String endpoint; // normalized, ends with "/"
     private final String user;
     private final String password;
@@ -100,6 +144,11 @@ public class WebDavClient {
     private final String root; // remote root folder, no leading/trailing "/"
     private final Set<String> ensuredFolders = new HashSet<String>();
     private String verifiedAuthMode; // null until a mode succeeds
+    private LogListener logListener;
+    /** Retries after the first attempt for transient failures. */
+    public int maxRetries = 3;
+    /** Backoff before retry 1/2/3; tests inject short delays. */
+    public long[] retryDelaysMs = {2000, 5000, 10000};
 
     public WebDavClient(String endpoint, String user, String password,
                         String token, String root) {
@@ -122,6 +171,16 @@ public class WebDavClient {
 
     /** Auth mode that last succeeded on this instance, or null. */
     public String getVerifiedAuthMode() { return verifiedAuthMode; }
+
+    /** Receives leftover .part diagnostic lines; null disables. */
+    public void setLogListener(LogListener listener) {
+        this.logListener = listener;
+    }
+
+    private void log(String line) {
+        LogListener l = logListener;
+        if (l != null) l.onLog(line);
+    }
 
     /** Full remote path (below endpoint) for a path relative to root. */
     private String fullPath(String relPath) {
@@ -161,12 +220,53 @@ public class WebDavClient {
         String authSummary = "";
     }
 
+    private void backoff(int retryIndex) {
+        long delay = retryDelaysMs.length == 0 ? 0
+            : retryDelaysMs[Math.min(retryIndex, retryDelaysMs.length - 1)];
+        if (delay <= 0) return;
+        try { Thread.sleep(delay); }
+        catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+    }
+
+    /**
+     * One HTTP request with transient-failure retry (fix8 item 1):
+     * I/O errors (connect failure, timeout, dropped connection),
+     * retryable WebDavExceptions and HTTP 429/5xx responses are
+     * retried up to maxRetries times with backoff. Auth failures
+     * (401/400 mode fallback) and other 4xx are not retried here.
+     */
+    private Response request(String method, String fullRelPath,
+                             String[][] extraHeaders,
+                             StreamFactory bodyFactory, long bodyLength,
+                             String contentType,
+                             ProgressListener progress) throws Exception {
+        Exception lastError = null;
+        for (int attempt = 0; attempt <= maxRetries; attempt++) {
+            if (attempt > 0) backoff(attempt - 1);
+            try {
+                Response r = requestAuthModes(method, fullRelPath, extraHeaders,
+                    bodyFactory, bodyLength, contentType, progress);
+                if ((r.code == 429 || r.code >= 500) && attempt < maxRetries) {
+                    continue;
+                }
+                return r;
+            } catch (java.io.IOException e) {
+                lastError = e;
+                if (attempt >= maxRetries) throw e;
+            } catch (WebDavException e) {
+                lastError = e;
+                if (!e.retryable || attempt >= maxRetries) throw e;
+            }
+        }
+        throw lastError; // unreachable, loop returns or throws
+    }
+
     /**
      * One HTTP request with the auth strategy described above.
      * bodyFactory may be null (no body); it is re-opened for each retry,
      * which is why uploads pass a factory instead of a stream.
      */
-    private Response request(String method, String fullRelPath,
+    private Response requestAuthModes(String method, String fullRelPath,
                              String[][] extraHeaders,
                              StreamFactory bodyFactory, long bodyLength,
                              String contentType,
@@ -241,7 +341,7 @@ public class WebDavClient {
             head.append("Host: ").append(host);
             if (uri.getPort() > 0) head.append(':').append(port);
             head.append("\r\n");
-            head.append("User-Agent: DriveBackup/1.11-r13-fix7\r\n");
+            head.append("User-Agent: DriveBackup/1.11-r13-fix8\r\n");
             head.append("Connection: close\r\n");
             if ("combined".equals(authMode) || "basic".equals(authMode)
                     || "basic-token".equals(authMode)) {
@@ -306,11 +406,11 @@ public class WebDavClient {
 
     private static Response readResponse(BufferedInputStream in) throws Exception {
         String statusLine = readLine(in);
-        if (statusLine == null) throw new WebDavException("伺服器無回應", 0);
+        if (statusLine == null) throw new WebDavException("伺服器無回應", 0, true);
         String[] parts = statusLine.split(" ", 3);
         Response r = new Response();
         try { r.code = Integer.parseInt(parts[1]); }
-        catch (Exception e) { throw new WebDavException("無法解析伺服器回應", 0); }
+        catch (Exception e) { throw new WebDavException("無法解析伺服器回應", 0, true); }
         Map<String, String> headers = new HashMap<String, String>();
         String line;
         while ((line = readLine(in)) != null && line.length() > 0) {
@@ -471,7 +571,14 @@ public class WebDavClient {
         String etag = firstText(doc, "getetag");
         if (etag != null) st.etag = etag.trim();
         NodeList collections = doc.getElementsByTagNameNS("*", "collection");
-        st.collection = collections != null && collections.getLength() > 0;
+        boolean byType = collections != null && collections.getLength() > 0;
+        // fix8 item 2: PikPak sometimes reports a folder without
+        // <collection/> (Windows Explorer then shows it as a file),
+        // and other servers omit the trailing slash on href. Trust
+        // neither field alone: either signal means collection.
+        String href = firstText(doc, "href");
+        boolean byHref = href != null && href.trim().endsWith("/");
+        st.collection = byType || byHref;
         return st;
     }
 
@@ -533,14 +640,34 @@ public class WebDavClient {
 
     /**
      * Upload to relPath (relative to root) via a temporary name + MOVE.
-     * Verifies the remote size afterwards when size is known.
+     * Verifies the remote size afterwards when size is known; a
+     * mismatch re-uploads within the retry budget (fix8 item 3).
      */
     public void upload(String relPath, long size, StreamFactory factory,
                        ProgressListener progress) throws Exception {
         int slash = relPath.lastIndexOf('/');
         String parentRel = slash >= 0 ? relPath.substring(0, slash) : "";
         ensureFolderPath(parentRel);
-        String tempRel = relPath + ".part-" + System.currentTimeMillis();
+        for (int attempt = 0; attempt <= maxRetries; attempt++) {
+            if (attempt > 0) backoff(attempt - 1);
+            try {
+                uploadOnce(relPath, size, factory, progress);
+                return;
+            } catch (WebDavException e) {
+                if (!e.retryable || attempt >= maxRetries) throw e;
+                // Size mismatch / vanished remote file: re-upload.
+            }
+        }
+    }
+
+    private void uploadOnce(String relPath, long size, StreamFactory factory,
+                            ProgressListener progress) throws Exception {
+        String tempRel = relPath + ".part";
+        // fix8 item 4: PikPak upload resume measured unsupported
+        // (Content-Range PUT 501, X-Update-Range 204 false success,
+        // 2026-12-24), so a leftover .part is only reported to the
+        // sync log and the file is always re-uploaded whole.
+        noteLeftoverPart(tempRel, relPath);
         Response put = request("PUT", fullPath(tempRel), null, factory, size,
             "application/octet-stream", progress);
         if (put.code < 200 || put.code >= 300) throw httpError("上傳 " + relPath, put);
@@ -552,8 +679,8 @@ public class WebDavClient {
         if (move.code < 200 || move.code >= 300) {
             // MOVE unsupported/failed: write the final name directly.
             // The .part file is left behind (backup semantics: this app
-            // never deletes remote files); it is overwritten next run
-            // only if the same temp name recurs, which it will not.
+            // never deletes remote files); a later run overwrites it
+            // whole (no upload resume, see item 4 above).
             Response direct = request("PUT", fullPath(relPath), null, factory, size,
                 "application/octet-stream", progress);
             if (direct.code < 200 || direct.code >= 300) {
@@ -562,11 +689,35 @@ public class WebDavClient {
         }
         if (size >= 0) {
             Stat st = stat(relPath);
-            if (st == null) throw new WebDavException("上傳後驗證失敗：遠端檔案不存在 " + relPath, 0);
+            if (st == null) throw new WebDavException(
+                "上傳後驗證失敗：遠端檔案不存在 " + relPath, 0, true);
             if (st.size >= 0 && st.size != size) {
                 throw new WebDavException("上傳後大小不符 " + relPath
-                    + "（本機 " + size + " / 遠端 " + st.size + "）", 0);
+                    + "（本機 " + size + " / 遠端 " + st.size + "）", 0, true);
             }
+        }
+    }
+
+    /**
+     * Report a leftover .part from an interrupted upload to the
+     * sync log. Upload resume is not attempted: PikPak measured
+     * 2026-12-24 answers Content-Range PUT with 501 (nothing
+     * written) and X-Update-Range with 204 false success (size
+     * unchanged), so the caller always re-uploads whole. A failed
+     * check must not block the upload itself.
+     */
+    private void noteLeftoverPart(String tempRel, String relPath) {
+        try {
+            Stat part = stat(tempRel);
+            if (part == null || part.collection || part.size < 0) return;
+            log("殘留暫存檔 " + relPath + "（" + part.size
+                + " bytes）→ 整檔重傳（PikPak 上傳續傳不支援，實測 501）");
+        } catch (Exception e) {
+            String msg = e.getMessage();
+            if (msg == null || msg.length() == 0)
+                msg = e.getClass().getSimpleName();
+            log("殘留暫存檔檢查失敗 " + relPath + "：" + msg
+                + " → 整檔重傳");
         }
     }
 }

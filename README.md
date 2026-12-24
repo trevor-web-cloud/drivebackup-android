@@ -23,8 +23,22 @@ deleting a file on the phone never deletes the copy in Drive.
   fine, the token is not sent), then Basic with the token as password
   (swapped fields), Bearer-only, and combined last, falling through
   on HTTP 401 or 400 (the PikPak gateway rejects duplicate Authorization
-  headers with 400). WebDAV uploads are not
-  resumable and existing-file adoption is by size only.
+  headers with 400). Existing-file adoption is by size only.
+  r13-fix8 hardens the client against PikPak's immature WebDAV
+  (folders shown as files, random connection failures): transient
+  failures retry 3 times with backoff, folder detection checks both
+  `resourcetype` and the `href` trailing slash, post-upload size
+  mismatches re-upload, and a leftover `<name>.part` is reported
+  to the sync log (`殘留暫存檔 <file>（<n> bytes）→ 整檔重傳（PikPak
+  上傳續傳不支援，實測 501）`) and re-uploaded whole. PikPak
+  evidence (2026-12-24, rclone WebDAV backend on the Osaka
+  secondary, test files deleted): download Range supported
+  (206 + `Content-Range` + `Accept-Ranges: bytes`, byte-exact);
+  upload resume not supported — PUT `Content-Range` answered
+  501 with nothing written, `X-Update-Range` answered 204 false
+  success with size unchanged — so whole-file PUT is the only
+  upload path and no resume is attempted. Post-upload size
+  verification is retained to catch such false successes.
 - **Rename and login-data deletion (r13-fix4/fix6)** — each mapping can
   be renamed in place (already-uploaded files stay in the old folder;
   new files go to the new name), and step 1 can delete the stored

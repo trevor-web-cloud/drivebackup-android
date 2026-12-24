@@ -28,6 +28,72 @@ public class WebDavClientTest {
         } finally { in.close(); }
     }
 
+
+    // r13-fix8 helpers: raw PUT (seed a leftover .part) and raw GET
+    // (verify final bytes), Basic alice:secret like the client.
+    static void rawPut(String url, byte[] body) throws Exception {
+        java.net.HttpURLConnection c =
+            (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+        c.setRequestMethod("PUT");
+        c.setDoOutput(true);
+        c.setRequestProperty("Authorization", "Basic "
+            + java.util.Base64.getEncoder().encodeToString(
+                "alice:secret".getBytes(StandardCharsets.UTF_8)));
+        c.setFixedLengthStreamingMode(body.length);
+        java.io.OutputStream os = c.getOutputStream();
+        os.write(body);
+        os.close();
+        if (c.getResponseCode() >= 300)
+            throw new Exception("rawPut HTTP " + c.getResponseCode());
+    }
+
+    static byte[] rawGet(String url) throws Exception {
+        java.net.HttpURLConnection c =
+            (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+        c.setRequestProperty("Authorization", "Basic "
+            + java.util.Base64.getEncoder().encodeToString(
+                "alice:secret".getBytes(StandardCharsets.UTF_8)));
+        java.io.InputStream in = c.getInputStream();
+        try {
+            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+            return bos.toByteArray();
+        } finally { in.close(); }
+    }
+
+    static WebDavClient fastClient(String endpoint) {
+        WebDavClient c = new WebDavClient(endpoint, "alice", "secret", "goodtoken", "Backup");
+        c.retryDelaysMs = new long[]{10, 10, 10};
+        return c;
+    }
+
+    // fix8: capture leftover .part diagnostic lines (sync-log content).
+    static WebDavClient loggingClient(String endpoint,
+                                       final java.util.List<String> logs) {
+        WebDavClient c = fastClient(endpoint);
+        c.setLogListener(new WebDavClient.LogListener() {
+            public void onLog(String line) { logs.add(line); }
+        });
+        return c;
+    }
+
+    static boolean logHas(java.util.List<String> logs, String... parts) {
+        for (String line : logs) {
+            boolean all = true;
+            for (String p : parts) if (!line.contains(p)) all = false;
+            if (all) return true;
+        }
+        return false;
+    }
+
+    static byte[] pattern(int len, int seed) {
+        byte[] b = new byte[len];
+        for (int i = 0; i < len; i++) b[i] = (byte) ((i * 31 + seed) % 251);
+        return b;
+    }
+
     public static void main(String[] args) throws Exception {
         // r13-fix4: remote-name validation (pure function in Prefs).
         check("rename validation accepts plain name",
@@ -197,6 +263,126 @@ public class WebDavClientTest {
         check("login key lists keep client_id and mappings",
             !gk.contains("client_id") && !wk.contains("client_id")
             && !gk.contains("mappings") && !wk.contains("mappings"));
+
+
+        // ===== r13-fix8 hardening =====
+        final String ep = endpoint;
+        // Item 2: folder misjudgement, both malformations.
+        expectOk("fix8 folder: href no slash + collection element -> collection", new Body() {
+            public void run() throws Exception {
+                WebDavClient.Stat st = fastClient(ep).stat("手機備份");
+                if (st == null || !st.collection) throw new Exception("not collection");
+            }
+        });
+        expectOk("fix8 folder: href slash, no collection, has length -> collection", new Body() {
+            public void run() throws Exception {
+                WebDavClient.Stat st = fastClient(ep).stat("fakefile");
+                if (st == null || !st.collection)
+                    throw new Exception("PikPak-style folder misjudged as file");
+            }
+        });
+        // Item 1: retry on 5xx, then success.
+        fetch(endpoint + "__reset__");
+        fetch(endpoint + "__fail_next__?n=2&code=503");
+        expectOk("fix8 retry: 503 twice then success", new Body() {
+            public void run() throws Exception {
+                if (fastClient(ep).stat("手機備份") == null)
+                    throw new Exception("stat failed after retries");
+            }
+        });
+        // Item 1: retry exhausted -> error surfaces (batch isolation
+        // is SyncEngine's per-file catch; state not recorded there).
+        fetch(endpoint + "__fail_next__?n=10&code=503");
+        boolean exhausted = false;
+        try { fastClient(ep).stat("手機備份"); }
+        catch (WebDavClient.WebDavException e) { exhausted = e.httpCode == 503; }
+        check("fix8 retry exhausted surfaces HTTP 503", exhausted);
+        fetch(endpoint + "__reset__");
+        // Item 1: dropped connection retried.
+        fetch(endpoint + "__drop_next__?n=1");
+        expectOk("fix8 retry: dropped connection then success", new Body() {
+            public void run() throws Exception {
+                if (fastClient(ep).stat("手機備份") == null)
+                    throw new Exception("stat failed after drop");
+            }
+        });
+        // Item 3: truncated first PUT -> size mismatch -> re-upload.
+        final byte[] payload3 = pattern(1000, 7);
+        fetch(endpoint + "__truncate_next_put__");
+        expectOk("fix8 verify: truncated upload re-uploaded whole", new Body() {
+            public void run() throws Exception {
+                fastClient(ep).upload("verify.bin", payload3.length,
+                    new WebDavClient.StreamFactory() {
+                        public InputStream open() { return new ByteArrayInputStream(payload3); }
+                    }, null);
+                byte[] got = rawGet(ep + "Backup/verify.bin");
+                if (!java.util.Arrays.equals(got, payload3))
+                    throw new Exception("final bytes differ, len=" + got.length);
+            }
+        });
+        // Item 4a: leftover .part smaller than local file -> whole
+        // re-upload, never a Range probe / Content-Range PUT (PikPak
+        // upload resume measured unsupported 2026-12-24: 501), with
+        // one sync-log line.
+        final byte[] payload4 = pattern(1000, 13);
+        fetch(endpoint + "__reset__");
+        rawPut(endpoint + "Backup/leftover.bin.part",
+            java.util.Arrays.copyOf(payload4, 400));
+        final java.util.List<String> logsLeft = new java.util.ArrayList<String>();
+        expectOk("fix8 leftover .part -> full upload, no Content-Range, bytes exact", new Body() {
+            public void run() throws Exception {
+                loggingClient(ep, logsLeft).upload("leftover.bin", payload4.length,
+                    new WebDavClient.StreamFactory() {
+                        public InputStream open() { return new ByteArrayInputStream(payload4); }
+                    }, null);
+                byte[] got = rawGet(ep + "Backup/leftover.bin");
+                if (!java.util.Arrays.equals(got, payload4))
+                    throw new Exception("full-upload bytes differ, len=" + got.length);
+                String stats = fetch(ep + "__stats__");
+                if (!stats.contains("crange_puts=0"))
+                    throw new Exception("Content-Range must not be sent, stats=" + stats);
+            }
+        });
+        check("fix8 log: leftover line carries file+size+whole-reupload+501",
+            logHas(logsLeft, "殘留暫存檔", "leftover.bin", "400 bytes",
+                "整檔重傳", "501"));
+        // Item 4b: stale .part larger than local file -> full
+        // overwrite, same log line with its size.
+        fetch(endpoint + "__reset__");
+        rawPut(endpoint + "Backup/stale.bin.part", pattern(1500, 99));
+        final java.util.List<String> logsStale = new java.util.ArrayList<String>();
+        expectOk("fix8 leftover: oversized stale .part overwritten whole", new Body() {
+            public void run() throws Exception {
+                loggingClient(ep, logsStale).upload("stale.bin", payload4.length,
+                    new WebDavClient.StreamFactory() {
+                        public InputStream open() { return new ByteArrayInputStream(payload4); }
+                    }, null);
+                byte[] got = rawGet(ep + "Backup/stale.bin");
+                if (!java.util.Arrays.equals(got, payload4))
+                    throw new Exception("bytes differ, len=" + got.length);
+            }
+        });
+        check("fix8 log: oversized leftover line carries size+whole-reupload",
+            logHas(logsStale, "殘留暫存檔", "stale.bin", "1500 bytes",
+                "整檔重傳"));
+        // Item 4c: no leftover .part -> no log line (normal uploads
+        // stay quiet).
+        fetch(endpoint + "__reset__");
+        final java.util.List<String> logsClean = new java.util.ArrayList<String>();
+        expectOk("fix8 leftover: clean upload bytes exact", new Body() {
+            public void run() throws Exception {
+                loggingClient(ep, logsClean).upload("clean.bin", payload4.length,
+                    new WebDavClient.StreamFactory() {
+                        public InputStream open() { return new ByteArrayInputStream(payload4); }
+                    }, null);
+                byte[] got = rawGet(ep + "Backup/clean.bin");
+                if (!java.util.Arrays.equals(got, payload4))
+                    throw new Exception("bytes differ, len=" + got.length);
+            }
+        });
+        check("fix8 log: no leftover line on clean upload",
+            !logHas(logsClean, "殘留暫存檔"));
+        fetch(endpoint + "__reset__");
 
         System.out.println("RESULT pass=" + pass + " fail=" + fail);
         if (fail > 0) System.exit(1);

@@ -135,6 +135,15 @@ public class SyncEngine {
                         prefs.getWebDavUser(), prefs.getWebDavPassword(),
                         prefs.getWebDavToken(), prefs.getWebDavRoot());
                 }
+                // fix8: leftover .part report lines go to the
+                // app sync log (同步紀錄) for LOG diagnosis.
+                final Listener logListener = listener;
+                webdav.setLogListener(logListener == null ? null
+                    : new WebDavClient.LogListener() {
+                        @Override public void onLog(String line) {
+                            logListener.onLog(line);
+                        }
+                    });
                 webdav.ensureFolderPath(driveName);
                 if (listener != null) listener.onLog("同步資料夾 → PikPak「"
                     + prefs.getWebDavRoot() + "/" + driveName + "」");
@@ -298,7 +307,12 @@ public class SyncEngine {
      * size+mtime, then MD5, against local state. With no local state, an
      * existing remote file of the same size is adopted (WebDAV offers no
      * content checksum to do better); a different size is overwritten.
-     * No resumable upload: an interrupted file restarts from zero.
+     * r13-fix8: WebDavClient retries transient failures and re-uploads
+     * on post-upload size mismatch; a leftover .part is reported and
+     * re-uploaded whole (PikPak upload resume measured unsupported,
+     * Content-Range PUT 501 on 2026-12-24). A file that
+     * still fails is isolated by walk()'s per-file catch and its state
+     * is not recorded, so the next scheduled run retries it.
      */
     private void syncFileWebDav(String docId, String name, long size, long mtime,
                                 String rel, String relDir, Summary summary,

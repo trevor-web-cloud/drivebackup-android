@@ -3,6 +3,51 @@
 All notable changes to DriveBackup. Version codes (`vc`) are Android
 `versionCode` values; release tags match the GitHub Releases.
 
+## [1.11-r13-fix8] - 2026-12-24 (vc20)
+
+### Fixed
+- **WebDAV hardening for PikPak's immature official WebDAV**
+  (folders occasionally render as files in Windows Explorer,
+  connections fail at random; self-written client hardened instead
+  of embedding rclone):
+  1. **Retry with backoff** — connect failures, timeouts, dropped
+     connections, HTTP 429 and 5xx retry up to 3 times (2s/5s/10s).
+     A file still failing does not abort the batch and its state is
+     not recorded, so the next scheduled run re-uploads it.
+  2. **Folder misjudgement guard** — PROPFIND parsing treats a
+     resource as a collection when either `resourcetype` contains
+     `<collection/>` or the `href` ends with `/`; neither field is
+     trusted alone.
+  3. **Post-upload verification re-uploads** — remote size is
+     checked after MOVE (existed before, but only threw); a
+     mismatch now re-uploads the whole file within the retry
+     budget instead of leaving a truncated copy.
+  4. **No upload resume (measured unsupported)** — the temp name
+     is now the deterministic `<name>.part`; a leftover from an
+     interrupted upload is reported to the sync log and the file
+     is always re-uploaded whole. No Range probe and no
+     Content-Range PUT is attempted (see evidence below).
+- **Leftover `.part` reaches the sync log** — one line per
+  leftover, e.g. `殘留暫存檔 <file>（<n> bytes）→ 整檔重傳（PikPak
+  上傳續傳不支援，實測 501）`, via a pure-Java
+  `WebDavClient.LogListener` wired by SyncEngine into the app
+  同步紀錄. Normal uploads stay quiet.
+- Mock tests grow 29 -> 41 PASS (retry success/exhaustion/drop,
+  both malformed-folder shapes, truncated-upload re-upload,
+  leftover `.part` whole re-upload with zero Content-Range PUTs
+  — the mock answers those 501 like PikPak — oversized stale
+  `.part`, clean-upload log silence, and sync-log assertions).
+- **PikPak Range evidence (2026-12-24, rclone WebDAV backend on
+  the Osaka secondary; test files deleted afterwards):** download
+  Range is **supported** — 206 + `Content-Range` +
+  `Accept-Ranges: bytes`, content byte-exact. Upload resume is
+  **not supported**: a PUT with `Content-Range` answered **501**
+  and wrote nothing, and `X-Update-Range` answered **204 (false
+  success)** with the size unchanged. Whole-file PUT is the only
+  upload path; the post-upload size verification (item 3) is
+  retained precisely because it catches false-success responses
+  like that 204. On-device verification passed 2026-12-24;
+  published to GitHub (source, Release and Pages in sync).
 ## [1.11-r13-fix7] - 2026-12-24 (vc19)
 
 ### Changed
