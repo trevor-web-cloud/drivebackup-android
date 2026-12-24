@@ -3,6 +3,44 @@
 All notable changes to DriveBackup. Version codes (`vc`) are Android
 `versionCode` values; release tags match the GitHub Releases.
 
+## [1.11-r13-fix1] - 2026-12-24 (vc13)
+
+### Added
+- **fix1: one-tap DCIM entry (camera photos + videos).** Scoped
+  storage forbids reading DCIM without a grant, so the new
+  「新增 DCIM（相機照片＋影片）」button opens the SAF tree picker
+  pre-navigated to `primary:DCIM` (`EXTRA_INITIAL_URI`); the user
+  confirms once and the persistable grant makes later syncs
+  pick-free. The destination follows the Drive/PikPak checkbox,
+  an empty remote-name field defaults to `DCIM`, and the walk
+  backs up every file in the tree with no extension filter, so
+  photos and videos are both included. No new permissions.
+- **PikPak WebDAV as a second backup destination.** A login dialog
+  (endpoint prefilled `https://dav.pikpak.ai/`, account, password,
+  token, remote root folder prefilled `Backup`) stores the password
+  and token Keystore-encrypted like the OAuth tokens; empty secret
+  fields on re-open keep the stored values, and only `https://`
+  endpoints are accepted. A "test connection" button PROPFINDs the
+  remote root (falling back to the endpoint root) and reports the HTTP
+  status. Each folder mapping now has a destination: Google Drive
+  (default, existing mappings unchanged) or PikPak WebDAV; adding the
+  same local folder once per destination gives dual backup. WebDAV
+  sync state is keyed separately from Drive state, and a pure-WebDAV
+  setup no longer requires Google sign-in.
+- **Authentication:** account, password and token are all required
+  together (single-user: one credential set, one remote root, no
+  account switching). The primary mode sends two Authorization headers
+  on every request — Basic base64(account:password) and Bearer token
+  ("combined"); on HTTP 401 it falls back to Basic-only, then
+  Bearer-only, once each, and remembers the mode that succeeded for
+  the rest of the run. Test connection reports which mode succeeded.
+- **WebDAV limitations:** no standard resumable upload (an interrupted
+  large file restarts from zero; uploads still go to a `.part-<ts>`
+  temporary name and are MOVE-renamed into place, then size-verified),
+  and adoption of an already-existing remote file is by size only
+  (WebDAV provides no content checksum). Backup semantics are
+  unchanged: local deletions never delete remote files.
+
 ## [1.10-r12] - 2026-12-16 (vc11)
 
 ### Fixed

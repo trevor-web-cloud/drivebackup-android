@@ -24,6 +24,11 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * propagate to Drive. Only new and changed files are uploaded.
  * Change detection: size+mtime quick check, MD5 confirms.
  * State keys are "<mappingId>|<relPath>" so mappings stay independent.
+ * r13: mappings may target PikPak WebDAV instead of Google Drive
+ * (dest="webdav"); state keys carry a "|webdav|" segment so the two
+ * destinations never share upload state. WebDAV has no standard
+ * resumable upload and no content checksum, so adoption of an existing
+ * remote file is by size only.
  * r10: single-flight lock - sync() runs at most one instance process-wide
  * (manual sync and the JobScheduler service share this class). Before r10
  * an overlapping manual + scheduled run each saw the same not-yet-uploaded
@@ -55,6 +60,9 @@ public class SyncEngine {
     private Uri treeUri;
     private String mappingId;
     private String mappingRootDriveId;
+    private String mappingDest = "drive";
+    private String mappingRemoteName = "";
+    private WebDavClient webdav;
 
     public SyncEngine(Context ctx) {
         this.ctx = ctx.getApplicationContext();
@@ -115,16 +123,32 @@ public class SyncEngine {
             if (m == null) continue;
             mappingId = m.optString("id", "m" + i);
             String driveName = m.optString("driveName", "");
+            mappingRemoteName = driveName;
+            mappingDest = m.optString("dest", "drive");
             treeUri = Uri.parse(m.optString("treeUri", ""));
-            String cachedId = m.optString("driveId", "");
-            mappingRootDriveId = cachedId.length() > 0
-                ? cachedId : drive.ensureFolderPath("root", driveName);
-            if (!mappingRootDriveId.equals(cachedId)) {
-                prefs.updateMappingDriveId(mappingId, mappingRootDriveId);
+            if ("webdav".equals(mappingDest)) {
+                if (webdav == null) {
+                    if (!prefs.isWebDavConfigured()) {
+                        throw new Exception("尚未設定 PikPak WebDAV 帳號／密碼／Token（三者皆必填）");
+                    }
+                    webdav = new WebDavClient(prefs.getWebDavEndpoint(),
+                        prefs.getWebDavUser(), prefs.getWebDavPassword(),
+                        prefs.getWebDavToken(), prefs.getWebDavRoot());
+                }
+                webdav.ensureFolderPath(driveName);
+                if (listener != null) listener.onLog("同步資料夾 → PikPak「"
+                    + prefs.getWebDavRoot() + "/" + driveName + "」");
+            } else {
+                String cachedId = m.optString("driveId", "");
+                mappingRootDriveId = cachedId.length() > 0
+                    ? cachedId : drive.ensureFolderPath("root", driveName);
+                if (!mappingRootDriveId.equals(cachedId)) {
+                    prefs.updateMappingDriveId(mappingId, mappingRootDriveId);
+                }
+                if (listener != null) listener.onLog("同步資料夾 → Drive「" + driveName + "」");
+                folderIdCache.clear();
+                folderIdCache.put("", mappingRootDriveId);
             }
-            if (listener != null) listener.onLog("同步資料夾 → Drive「" + driveName + "」");
-            folderIdCache.clear();
-            folderIdCache.put("", mappingRootDriveId);
             String rootDocId = DocumentsContract.getTreeDocumentId(treeUri);
             walk(rootDocId, "", summary, listener);
             saveState();
@@ -174,6 +198,10 @@ public class SyncEngine {
 
     private void syncFile(String docId, String name, String mime, long size, long mtime,
                           String rel, String relDir, Summary summary, final Listener listener) throws Exception {
+        if ("webdav".equals(mappingDest)) {
+            syncFileWebDav(docId, name, size, mtime, rel, relDir, summary, listener);
+            return;
+        }
         final Uri docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId);
         String stateKey = mappingId + "|" + rel;
         JSONObject prev = state.optJSONObject(stateKey);
@@ -261,6 +289,84 @@ public class SyncEngine {
         entry.put("mtime", mtime);
         entry.put("md5", md5);
         entry.put("driveId", driveId);
+        state.put(stateKey, entry);
+    }
+
+    /**
+     * r13: one file to PikPak WebDAV. Same backup semantics as Drive:
+     * local deletions never propagate; unchanged files are skipped by
+     * size+mtime, then MD5, against local state. With no local state, an
+     * existing remote file of the same size is adopted (WebDAV offers no
+     * content checksum to do better); a different size is overwritten.
+     * No resumable upload: an interrupted file restarts from zero.
+     */
+    private void syncFileWebDav(String docId, String name, long size, long mtime,
+                                String rel, String relDir, Summary summary,
+                                final Listener listener) throws Exception {
+        final Uri docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId);
+        String stateKey = mappingId + "|webdav|" + rel;
+        JSONObject prev = state.optJSONObject(stateKey);
+        if (prev != null && prev.optLong("size", -2) == size
+                && prev.optLong("mtime", -1) == mtime) {
+            summary.skipped++;
+            return;
+        }
+        String md5 = md5Of(docUri);
+        if (prev != null && md5.equals(prev.optString("md5", ""))) {
+            prev.put("mtime", mtime);
+            state.put(stateKey, prev);
+            summary.skipped++;
+            return;
+        }
+        String remoteRel = mappingRemoteName + "/" + rel;
+        boolean isUpdate = prev != null;
+        if (prev == null) {
+            WebDavClient.Stat existing = webdav.stat(remoteRel);
+            if (existing != null && !existing.collection) {
+                if (existing.size == size && size >= 0) {
+                    JSONObject entry = new JSONObject();
+                    entry.put("size", size);
+                    entry.put("mtime", mtime);
+                    entry.put("md5", md5);
+                    entry.put("webdavPath", remoteRel);
+                    state.put(stateKey, entry);
+                    summary.skipped++;
+                    if (listener != null) listener.onLog("已在 PikPak（大小相同，採用） " + rel);
+                    return;
+                }
+                isUpdate = true;
+            }
+        }
+        final String logRel = rel;
+        webdav.upload(remoteRel, size,
+            new WebDavClient.StreamFactory() {
+                @Override public InputStream open() throws Exception {
+                    return ctx.getContentResolver().openInputStream(docUri);
+                }
+            },
+            new WebDavClient.ProgressListener() {
+                private int lastPct = -10;
+                @Override public void onProgress(long sent, long total) {
+                    if (listener == null || total < 16 * 1024 * 1024) return;
+                    int pct = (int) (sent * 100 / total);
+                    if (pct >= lastPct + 10 || sent == total) {
+                        lastPct = pct;
+                        listener.onLog("上傳中 " + logRel + " " + pct + "%");
+                    }
+                }
+            });
+        if (isUpdate) {
+            summary.updated++;
+            if (listener != null) listener.onLog("更新 " + rel);
+        } else {
+            summary.uploaded++;
+            if (listener != null) listener.onLog("上傳 " + rel);
+        }
+        JSONObject entry = new JSONObject();
+        entry.put("size", size);
+        entry.put("mtime", mtime);
+        entry.put("md5", md5);
+        entry.put("webdavPath", remoteRel);
         state.put(stateKey, entry);
     }
 

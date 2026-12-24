@@ -26,6 +26,10 @@ public class Prefs {
     /**
      * r4 multi-folder mappings: JSONArray of
      * {id, treeUri, driveName, driveId}. driveId is a cache resolved at sync.
+     * r13 adds {dest}: "drive" (default when absent, legacy mappings) or
+     * "webdav" (PikPak WebDAV; driveName is then the remote folder name
+     * under the WebDAV root). The same local folder may be added twice,
+     * once per destination, for dual backup.
      * Migrates the legacy single mapping on first read.
      */
     public JSONArray getMappings() {
@@ -56,6 +60,11 @@ public class Prefs {
 
     /** Adds a mapping; returns its generated id. */
     public String addMapping(String treeUri, String driveName) {
+        return addMapping(treeUri, driveName, "drive");
+    }
+
+    /** r13: adds a mapping with an explicit destination ("drive"/"webdav"). */
+    public String addMapping(String treeUri, String driveName, String dest) {
         JSONArray arr = getMappings();
         String id = "m" + System.currentTimeMillis();
         try {
@@ -64,10 +73,23 @@ public class Prefs {
             m.put("treeUri", treeUri);
             m.put("driveName", driveName);
             m.put("driveId", "");
+            m.put("dest", "webdav".equals(dest) ? "webdav" : "drive");
             arr.put(m);
             setMappings(arr);
         } catch (Exception ignored) { }
         return id;
+    }
+
+    /** r13: true when any mapping targets the given destination. */
+    public boolean hasDest(String dest) {
+        JSONArray arr = getMappings();
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject m = arr.optJSONObject(i);
+            if (m == null) continue;
+            String d = m.optString("dest", "drive");
+            if (dest.equals(d)) return true;
+        }
+        return false;
     }
 
     public void removeMapping(String id) {
@@ -153,4 +175,40 @@ public class Prefs {
 
     public String getPkceVerifier() { return getSecret("pkce_verifier"); }
     public void setPkceVerifier(String v) { putSecret("pkce_verifier", v); }
+
+    // r13: PikPak WebDAV login. Endpoint/user/root are plain prefs;
+    // password and token are Keystore-encrypted secrets like the OAuth
+    // tokens above. They are entered in the app dialog only and are
+    // never written to logs.
+    public static final String WEBDAV_DEFAULT_ENDPOINT = "https://dav.pikpak.ai/";
+    public static final String WEBDAV_DEFAULT_ROOT = "Backup";
+
+    public String getWebDavEndpoint() {
+        String v = sp.getString("webdav_endpoint", "");
+        return v == null || v.length() == 0 ? WEBDAV_DEFAULT_ENDPOINT : v;
+    }
+    public void setWebDavEndpoint(String v) { sp.edit().putString("webdav_endpoint", v).apply(); }
+
+    public String getWebDavUser() { return sp.getString("webdav_user", ""); }
+    public void setWebDavUser(String v) { sp.edit().putString("webdav_user", v).apply(); }
+
+    public String getWebDavRoot() {
+        String v = sp.getString("webdav_root", "");
+        return v == null || v.length() == 0 ? WEBDAV_DEFAULT_ROOT : v;
+    }
+    public void setWebDavRoot(String v) { sp.edit().putString("webdav_root", v).apply(); }
+
+    public String getWebDavPassword() { return getSecret("webdav_password"); }
+    public void setWebDavPassword(String v) { putSecret("webdav_password", v); }
+
+    public String getWebDavToken() { return getSecret("webdav_token"); }
+    public void setWebDavToken(String v) { putSecret("webdav_token", v); }
+
+    /** True when account, password and token are all present (all three
+     *  are required together). Single credential set, single user. */
+    public boolean isWebDavConfigured() {
+        return getWebDavUser().length() > 0
+            && getWebDavPassword().length() > 0
+            && getWebDavToken().length() > 0;
+    }
 }

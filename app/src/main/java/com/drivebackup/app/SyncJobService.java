@@ -34,8 +34,15 @@ public class SyncJobService extends JobService {
                         jobFinished(params, false);
                         return;
                     }
-                    if (prefs.getRefreshToken().length() == 0) {
+                    // r13: login precondition depends on destinations;
+                    // a pure-WebDAV setup never needs Google sign-in.
+                    if (prefs.hasDest("drive") && prefs.getRefreshToken().length() == 0) {
                         prefs.recordAttempt("跳過：尚未登入 Google");
+                        jobFinished(params, false);
+                        return;
+                    }
+                    if (prefs.hasDest("webdav") && !prefs.isWebDavConfigured()) {
+                        prefs.recordAttempt("跳過：尚未設定 PikPak WebDAV 帳號／密碼／Token");
                         jobFinished(params, false);
                         return;
                     }

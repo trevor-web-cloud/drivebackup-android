@@ -1,6 +1,8 @@
 package com.drivebackup.app;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.DialogInterface;
 import android.content.Intent;
 import android.net.ConnectivityManager;
 import android.net.Network;
@@ -8,7 +10,9 @@ import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.PowerManager;
+import android.provider.DocumentsContract;
 import android.provider.Settings;
+import android.text.InputType;
 import android.view.View;
 import android.widget.Button;
 import android.widget.CheckBox;
@@ -31,10 +35,14 @@ public class MainActivity extends Activity {
 
     private Prefs prefs;
     private EditText driveFolderInput;
+    private CheckBox webDavDestBox;
     private LinearLayout mappingsList;
     private TextView statusView;
     private TextView logView;
     private volatile boolean syncing = false;
+    // r13-fix1: true when the folder picker was opened from the DCIM
+    // shortcut, so an empty remote-name field defaults to "DCIM".
+    private boolean pickForDcim = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -112,26 +120,62 @@ public class MainActivity extends Activity {
                 }
             }
         });
-        addSection(root, "signin", "步驟 1 · 登入 Google 帳號",
-            prefs.getRefreshToken().isEmpty(), signInBtn);
+        Button webDavBtn = new Button(this);
+        webDavBtn.setText("PikPak WebDAV 登入設定（連接點／帳號／密碼／Token）");
+        webDavBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { showWebDavDialog(); }
+        });
+        addSection(root, "signin", "步驟 1 · 登入（Google 或 PikPak WebDAV）",
+            prefs.getRefreshToken().isEmpty() && !prefs.isWebDavConfigured(),
+            signInBtn, webDavBtn);
 
         driveFolderInput = new EditText(this);
-        driveFolderInput.setHint("新一組的 Drive 資料夾名稱（例如：手機備份、相機）");
+        driveFolderInput.setHint("新一組的遠端資料夾名稱（例如：手機備份、相機）");
         driveFolderInput.setSingleLine(true);
         Button pickBtn = new Button(this);
         pickBtn.setText("選擇本機資料夾並新增一組");
         pickBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
+                pickForDcim = false;
                 Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
                 intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
                     | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
                 startActivityForResult(intent, REQ_PICK_FOLDER);
             }
         });
+        // r13-fix1: one-tap DCIM entry. Scoped storage forbids reading
+        // DCIM without a grant, so this opens the SAF tree picker
+        // pre-navigated to DCIM (EXTRA_INITIAL_URI, API 26+); the user
+        // confirms once, the persistable grant is kept, and later syncs
+        // need no further picking. The walk backs up every file in the
+        // tree with no extension filter, so photos and videos are both
+        // included. If a ROM ignores EXTRA_INITIAL_URI the picker opens
+        // at its default location and the user picks DCIM manually.
+        Button dcimBtn = new Button(this);
+        dcimBtn.setText("新增 DCIM（相機照片＋影片）");
+        dcimBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                pickForDcim = true;
+                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+                intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI,
+                    DocumentsContract.buildDocumentUri(
+                        "com.android.externalstorage.documents", "primary:DCIM"));
+                startActivityForResult(intent, REQ_PICK_FOLDER);
+            }
+        });
+        TextView dcimHint = new TextView(this);
+        dcimHint.setTextSize(13);
+        dcimHint.setText("DCIM 為相機照片＋影片資料夾（全部檔案都備份，不限格式）。"
+            + "首次需在選取器確認 DCIM 一次，之後自動同步免再選；"
+            + "遠端資料夾名留空預設 DCIM，目的地依上方勾選。");
+        webDavDestBox = new CheckBox(this);
+        webDavDestBox.setText("新增的這一組備份到 PikPak WebDAV（不勾＝Google Drive；同一資料夾可各加一組雙備份）");
         mappingsList = new LinearLayout(this);
         mappingsList.setOrientation(LinearLayout.VERTICAL);
         addSection(root, "folders", "步驟 2 · 備份資料夾（可新增多組）", true,
-            driveFolderInput, pickBtn, mappingsList);
+            driveFolderInput, webDavDestBox, pickBtn, dcimBtn, dcimHint, mappingsList);
 
         Button syncBtn = new Button(this);
         syncBtn.setText("立即同步（長按＝忽略 Wi-Fi 強制同步）");
@@ -213,7 +257,10 @@ public class MainActivity extends Activity {
     private void refreshStatus() {
         if (statusView == null) return;
         StringBuilder sb = new StringBuilder();
-        sb.append("帳號：").append(prefs.getAccountEmail().length() > 0 ? prefs.getAccountEmail() : "未登入").append("\n");
+        sb.append("Google 帳號：").append(prefs.getAccountEmail().length() > 0 ? prefs.getAccountEmail() : "未登入").append("\n");
+        sb.append("PikPak WebDAV：").append(prefs.isWebDavConfigured()
+            ? prefs.getWebDavUser() + "（根資料夾 " + prefs.getWebDavRoot() + "）"
+            : "未設定").append("\n");
         sb.append("備份資料夾：").append(prefs.getMappings().length()).append(" 組\n");
         long boot = prefs.getLastBootRescheduleMs();
         if (boot > 0) {
@@ -257,10 +304,13 @@ public class MainActivity extends Activity {
             if (m == null) continue;
             final String id = m.optString("id");
             String driveName = m.optString("driveName");
+            boolean toWebDav = "webdav".equals(m.optString("dest", "drive"));
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
             TextView tv = new TextView(this);
-            tv.setText("第 " + (i + 1) + " 組 → Drive「" + driveName + "」");
+            tv.setText("第 " + (i + 1) + " 組 → " + (toWebDav
+                ? "PikPak「" + prefs.getWebDavRoot() + "/" + driveName + "」"
+                : "Drive「" + driveName + "」"));
             tv.setTextSize(14);
             tv.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
             row.addView(tv);
@@ -281,6 +331,9 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_PICK_FOLDER && resultCode != RESULT_OK) {
+            pickForDcim = false;
+        }
         if (requestCode == REQ_PICK_FOLDER && resultCode == RESULT_OK && data != null) {
             Uri uri = data.getData();
             if (uri == null) return;
@@ -292,10 +345,14 @@ public class MainActivity extends Activity {
                 return;
             }
             String driveName = driveFolderInput.getText().toString().trim();
-            if (driveName.length() == 0) driveName = guessTreeName(uri);
-            prefs.addMapping(uri.toString(), driveName);
+            if (driveName.length() == 0) driveName = pickForDcim ? "DCIM" : guessTreeName(uri);
+            pickForDcim = false;
+            boolean toWebDav = webDavDestBox != null && webDavDestBox.isChecked();
+            prefs.addMapping(uri.toString(), driveName, toWebDav ? "webdav" : "drive");
             driveFolderInput.setText("");
-            Toast.makeText(this, "已新增一組 → Drive「" + driveName + "」", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "已新增一組 → " + (toWebDav
+                ? "PikPak「" + prefs.getWebDavRoot() + "/" + driveName + "」"
+                : "Drive「" + driveName + "」"), Toast.LENGTH_SHORT).show();
             refreshAll();
         }
     }
@@ -321,8 +378,12 @@ public class MainActivity extends Activity {
             Toast.makeText(this, "同步進行中", Toast.LENGTH_SHORT).show();
             return;
         }
-        if (prefs.getRefreshToken().length() == 0) {
-            Toast.makeText(this, "請先登入 Google", Toast.LENGTH_SHORT).show();
+        if (prefs.hasDest("drive") && prefs.getRefreshToken().length() == 0) {
+            Toast.makeText(this, "有備份組指向 Google Drive，請先登入 Google", Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (prefs.hasDest("webdav") && !prefs.isWebDavConfigured()) {
+            Toast.makeText(this, "有備份組指向 PikPak，請先填 WebDAV 登入設定", Toast.LENGTH_LONG).show();
             return;
         }
         if (!force && !isOnWifi()) {
@@ -353,6 +414,173 @@ public class MainActivity extends Activity {
                         @Override public void run() { refreshAll(); }
                     });
                 }
+            }
+        }).start();
+    }
+
+    /**
+     * r13: PikPak WebDAV login dialog. Endpoint/account/root are plain
+     * prefs; password/token are stored Keystore-encrypted via Prefs and
+     * are never shown again (empty field = keep the stored value) nor
+     * written to any log. Only https endpoints are accepted.
+     */
+    private void showWebDavDialog() {
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(48, 24, 48, 8);
+
+        final EditText endpointInput = dialogField(form, "連接點（https）",
+            prefs.getWebDavEndpoint(), false);
+        final EditText userInput = dialogField(form, "帳號",
+            prefs.getWebDavUser(), false);
+        boolean hasPassword = prefs.getWebDavPassword().length() > 0;
+        boolean hasToken = prefs.getWebDavToken().length() > 0;
+        final EditText passwordInput = dialogField(form, "密碼",
+            "", true);
+        passwordInput.setHint(hasPassword ? "已儲存，留空不變更" : "WebDAV 密碼");
+        final EditText tokenInput = dialogField(form, "Token",
+            "", true);
+        tokenInput.setHint(hasToken ? "已儲存，留空不變更" : "Bearer token（必填）");
+        final EditText rootInput = dialogField(form, "遠端根資料夾",
+            prefs.getWebDavRoot(), false);
+        final TextView resultView = new TextView(this);
+        resultView.setTextSize(14);
+        resultView.setPadding(0, 16, 0, 0);
+        form.addView(resultView);
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(form);
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+            .setTitle("PikPak WebDAV 登入設定")
+            .setView(scroll)
+            .setPositiveButton("儲存", null)
+            .setNeutralButton("測試連線", null)
+            .setNegativeButton("取消", null)
+            .create();
+        dialog.setOnShowListener(new DialogInterface.OnShowListener() {
+            @Override public void onShow(final DialogInterface d) {
+                AlertDialog ad = (AlertDialog) d;
+                ad.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(
+                    new View.OnClickListener() {
+                        @Override public void onClick(View v) {
+                            if (saveWebDavForm(endpointInput, userInput,
+                                    passwordInput, tokenInput, rootInput, resultView)) {
+                                Toast.makeText(MainActivity.this,
+                                    "PikPak WebDAV 設定已儲存", Toast.LENGTH_SHORT).show();
+                                d.dismiss();
+                                refreshAll();
+                            }
+                        }
+                    });
+                ad.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(
+                    new View.OnClickListener() {
+                        @Override public void onClick(View v) {
+                            testWebDavForm(endpointInput, userInput,
+                                passwordInput, tokenInput, rootInput, resultView);
+                        }
+                    });
+            }
+        });
+        dialog.show();
+    }
+
+    private EditText dialogField(LinearLayout form, String labelText,
+                                 String value, boolean secret) {
+        TextView label = new TextView(this);
+        label.setText(labelText);
+        label.setTextSize(14);
+        label.setPadding(0, 18, 0, 4);
+        form.addView(label);
+        EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setText(value);
+        if (secret) {
+            input.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        }
+        form.addView(input);
+        return input;
+    }
+
+    /** Validates and saves the dialog form. Empty secret = keep stored. */
+    private boolean saveWebDavForm(EditText endpointInput, EditText userInput,
+                                   EditText passwordInput, EditText tokenInput,
+                                   EditText rootInput, TextView resultView) {
+        String endpoint = endpointInput.getText().toString().trim();
+        if (!endpoint.toLowerCase(Locale.ROOT).startsWith("https://")) {
+            resultView.setText("連接點必須是 https:// 開頭（http 不接受，憑證不可明文傳輸）");
+            return false;
+        }
+        String missing = missingWebDavFields(userInput, passwordInput, tokenInput);
+        if (missing.length() > 0) {
+            resultView.setText("帳號、密碼、Token 三者皆必填，尚缺：" + missing);
+            return false;
+        }
+        if (!endpoint.endsWith("/")) endpoint = endpoint + "/";
+        String root = rootInput.getText().toString().trim();
+        while (root.startsWith("/")) root = root.substring(1);
+        while (root.endsWith("/")) root = root.substring(0, root.length() - 1);
+        if (root.length() == 0) root = Prefs.WEBDAV_DEFAULT_ROOT;
+        prefs.setWebDavEndpoint(endpoint);
+        prefs.setWebDavUser(userInput.getText().toString().trim());
+        String password = passwordInput.getText().toString();
+        if (password.length() > 0) prefs.setWebDavPassword(password);
+        String token = tokenInput.getText().toString().trim();
+        if (token.length() > 0) prefs.setWebDavToken(token);
+        prefs.setWebDavRoot(root);
+        return true;
+    }
+
+    /** Names of required-but-empty fields; stored secrets count as present. */
+    private String missingWebDavFields(EditText userInput, EditText passwordInput,
+                                       EditText tokenInput) {
+        StringBuilder sb = new StringBuilder();
+        if (userInput.getText().toString().trim().length() == 0) sb.append("帳號 ");
+        if (passwordInput.getText().toString().length() == 0
+                && prefs.getWebDavPassword().length() == 0) sb.append("密碼 ");
+        if (tokenInput.getText().toString().trim().length() == 0
+                && prefs.getWebDavToken().length() == 0) sb.append("Token ");
+        return sb.toString().trim();
+    }
+
+    private void testWebDavForm(final EditText endpointInput, final EditText userInput,
+                                final EditText passwordInput, final EditText tokenInput,
+                                final EditText rootInput, final TextView resultView) {
+        final String endpoint = endpointInput.getText().toString().trim();
+        if (!endpoint.toLowerCase(Locale.ROOT).startsWith("https://")) {
+            resultView.setText("連接點必須是 https:// 開頭（http 不接受）");
+            return;
+        }
+        final String user = userInput.getText().toString().trim();
+        String typedPassword = passwordInput.getText().toString();
+        final String password = typedPassword.length() > 0
+            ? typedPassword : prefs.getWebDavPassword();
+        String typedToken = tokenInput.getText().toString().trim();
+        final String token = typedToken.length() > 0 ? typedToken : prefs.getWebDavToken();
+        final String root = rootInput.getText().toString().trim();
+        String missing = missingWebDavFields(userInput, passwordInput, tokenInput);
+        if (missing.length() > 0) {
+            resultView.setText("帳號、密碼、Token 三者皆必填，尚缺：" + missing);
+            return;
+        }
+        resultView.setText("測試連線中…");
+        new Thread(new Runnable() {
+            @Override public void run() {
+                String message;
+                try {
+                    WebDavClient client = new WebDavClient(endpoint, user, password, token, root);
+                    message = client.testConnection().message;
+                } catch (Exception e) {
+                    message = "連線失敗：" + e.getMessage();
+                }
+                final String shown = message;
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        resultView.setText(shown);
+                        appendLog("PikPak WebDAV 測試：" + shown);
+                    }
+                });
             }
         }).start();
     }

@@ -10,6 +10,14 @@ deleting a file on the phone never deletes the copy in Drive.
 
 - **Multiple folder mappings** — each local folder maps to its own Drive
   folder; mappings can be added or removed independently.
+- **PikPak WebDAV destination (r13)** — a mapping can target PikPak
+  WebDAV (`https://dav.pikpak.ai/`, remote root prefilled `Backup`)
+  instead of Google Drive; the same local folder added once per
+  destination gives dual backup. Login (endpoint/account/password/
+  token — all three required together, single-user) is entered in an
+  in-app dialog, secrets are Keystore-encrypted,
+  and only https endpoints are accepted. WebDAV uploads are not
+  resumable and existing-file adoption is by size only.
 - **Resumable uploads** — Drive resumable-upload sessions with 8 MiB chunks.
   An interrupted upload resumes from the server-reported byte offset on the
   next run instead of restarting from zero.
@@ -66,7 +74,7 @@ Requires a JDK 21 and Android SDK platform 34 under `~/workspace/toolchain`
 ## Privacy
 
 No analytics, no ads, no servers. Files travel directly from the device to
-the user's own Google Drive over HTTPS. OAuth tokens and sync state are
+the user's own Google Drive or PikPak WebDAV over HTTPS. OAuth tokens and sync state are
 stored in the app's private storage on the device.
 Privacy policy: https://trevor-web-cloud.github.io/drivebackup/privacy.html
 
