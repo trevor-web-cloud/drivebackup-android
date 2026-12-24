@@ -241,7 +241,7 @@ public class WebDavClient {
             head.append("Host: ").append(host);
             if (uri.getPort() > 0) head.append(':').append(port);
             head.append("\r\n");
-            head.append("User-Agent: DriveBackup/1.11-r13-fix3\r\n");
+            head.append("User-Agent: DriveBackup/1.11-r13-fix7\r\n");
             head.append("Connection: close\r\n");
             if ("combined".equals(authMode) || "basic".equals(authMode)
                     || "basic-token".equals(authMode)) {

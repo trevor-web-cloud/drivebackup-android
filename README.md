@@ -10,10 +10,11 @@ deleting a file on the phone never deletes the copy in Drive.
 
 - **Multiple folder mappings** — each local folder maps to its own Drive
   folder; mappings can be added or removed independently.
-- **PikPak WebDAV destination (r13)** — a mapping can target PikPak
-  WebDAV (`https://dav.pikpak.ai/`, remote root prefilled `Backup`)
-  instead of Google Drive; the same local folder added once per
-  destination gives dual backup. Login (endpoint/account/password/
+- **PikPak WebDAV destination (r13)** — step 2 has two independent
+  destination checkboxes, **Google Drive** and **PikPak WebDAV**
+  (`https://dav.pikpak.ai/`, remote root prefilled `Backup`); both can
+  be checked at once (the default) so adding a folder creates one
+  mapping per checked destination for dual backup. Login (endpoint/account/password/
   token — all three required together, single-user) is entered in an
   in-app dialog, secrets are Keystore-encrypted,
   and only https endpoints are accepted. Auth sends a single Basic
@@ -24,6 +25,11 @@ deleting a file on the phone never deletes the copy in Drive.
   on HTTP 401 or 400 (the PikPak gateway rejects duplicate Authorization
   headers with 400). WebDAV uploads are not
   resumable and existing-file adoption is by size only.
+- **Rename and login-data deletion (r13-fix4/fix6)** — each mapping can
+  be renamed in place (already-uploaded files stay in the old folder;
+  new files go to the new name), and step 1 can delete the stored
+  Google or PikPak login data (local credentials only; mappings and
+  cloud files are untouched).
 - **Resumable uploads** — Drive resumable-upload sessions with 8 MiB chunks.
   An interrupted upload resumes from the server-reported byte offset on the
   next run instead of restarting from zero.

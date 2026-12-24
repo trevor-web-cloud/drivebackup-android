@@ -3,6 +3,64 @@
 All notable changes to DriveBackup. Version codes (`vc`) are Android
 `versionCode` values; release tags match the GitHub Releases.
 
+## [1.11-r13-fix7] - 2026-12-24 (vc19)
+
+### Changed
+- **Destination label "Drive" renamed to "Google Drive".** The backup
+  group list, the add-group toast and the sync log now read
+  Google Drive「name」 instead of Drive「name」, matching the step 2
+  checkbox wording. The app name (Drive 備份) and the internal
+  destination value `drive` are unchanged, so existing mappings keep
+  working.
+
+## [1.11-r13-fix6] - 2026-12-24 (vc18)
+
+### Added
+- **Delete login data in step 1.** Two new buttons, 刪除 Google
+  登入資料 and 刪除 PikPak 登入資料, each behind a confirmation
+  dialog explaining that the affected destination stops syncing
+  until sign-in is repeated, while backup groups and cloud files
+  are kept. With nothing stored, the button just toasts that there
+  is nothing to delete. Deleting Google data removes the account
+  email, OAuth access/refresh tokens, PKCE verifier and cached
+  Drive folder ids (so a different account cannot reuse the
+  previous account's folder ids; folders re-resolve by name). The
+  OAuth client id is app configuration and is kept. Deleting
+  PikPak data removes endpoint, account, password, token and
+  remote root, so the login dialog returns to the prefilled
+  defaults with no "saved" hints. Secrets are Keystore-encrypted
+  values in prefs, so removing the key removes the secret.
+
+## [1.11-r13-fix5] - 2026-12-24 (vc17)
+
+### Changed
+- **Step 2 destinations are two independent checkboxes.** The single
+  "back up to PikPak (unchecked = Google Drive)" toggle is replaced by
+  備份到 Google Drive and 備份到 PikPak WebDAV, both checked by
+  default, so dual backup is one add instead of adding the same folder
+  twice. Each checked destination creates its own mapping (same local
+  folder, same remote name); with neither checked the add buttons
+  refuse with a prompt and do not open the picker. Mapping ids now
+  carry destination + a nanoTime suffix so two mappings created in the
+  same millisecond cannot collide.
+
+## [1.11-r13-fix4] - 2026-12-24 (vc16)
+
+### Added
+- **Rename a backup group's remote folder.** Each group row now has
+  a 改名 button next to 移除, opening a dialog prefilled with the
+  current name (validated: non-empty after trim, no `/`). Rename
+  changes only the mapping's remote name; the mapping id and every
+  sync-state key stay, so unchanged files keep being skipped and
+  already-uploaded files are neither moved nor deleted — the old
+  folder stays (backup semantics) and new files go to the new name.
+  WebDAV same-size files already under the new path are adopted
+  without re-upload; for Drive groups the cached folder id is
+  cleared on rename so the next sync resolves/creates the new name
+  instead of reusing the old folder. The WebDAV root folder itself
+  is still edited in the PikPak login settings, and the group list
+  already renders the live root, so a root change shows immediately.
+
 ## [1.11-r13-fix3] - 2026-12-24 (vc15)
 
 ### Fixed

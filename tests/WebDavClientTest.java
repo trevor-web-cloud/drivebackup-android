@@ -1,3 +1,4 @@
+import com.drivebackup.app.Prefs;
 import com.drivebackup.app.WebDavClient;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
@@ -28,6 +29,31 @@ public class WebDavClientTest {
     }
 
     public static void main(String[] args) throws Exception {
+        // r13-fix4: remote-name validation (pure function in Prefs).
+        check("rename validation accepts plain name",
+            Prefs.validateRemoteName("手機備份") == null);
+        check("rename validation trims surrounding spaces",
+            Prefs.validateRemoteName("  DCIM  ") == null);
+        check("rename validation rejects empty/blank/null",
+            Prefs.validateRemoteName("") != null
+                && Prefs.validateRemoteName("   ") != null
+                && Prefs.validateRemoteName(null) != null);
+        check("rename validation rejects slash",
+            Prefs.validateRemoteName("Backup/DCIM") != null);
+
+        // r13-fix5: destination checkbox expansion (pure function).
+        String[] both = Prefs.expandDestinations(true, true);
+        check("destinations both checked -> drive+webdav",
+            both.length == 2 && "drive".equals(both[0]) && "webdav".equals(both[1]));
+        String[] driveOnly = Prefs.expandDestinations(true, false);
+        check("destinations drive only -> 1 group",
+            driveOnly.length == 1 && "drive".equals(driveOnly[0]));
+        String[] webdavOnly = Prefs.expandDestinations(false, true);
+        check("destinations webdav only -> 1 group",
+            webdavOnly.length == 1 && "webdav".equals(webdavOnly[0]));
+        check("destinations none checked -> empty (UI rejects)",
+            Prefs.expandDestinations(false, false).length == 0);
+
         String endpoint = "http://127.0.0.1:" + args[0] + "/";
         final byte[] payload = "hello webdav 中文內容".getBytes(StandardCharsets.UTF_8);
 
@@ -149,6 +175,28 @@ public class WebDavClientTest {
         check("wrong password+token rejected 401", rejected2);
         check("failure message carries per-mode status summary", summary);
         check("exception message contains no credentials", !leaked);
+
+        // r13-fix6: delete-login key lists must cover every stored
+        // login key, must not overlap, and must not swallow app
+        // config (client_id) or backup groups (mappings).
+        java.util.Set<String> gk = new java.util.HashSet<String>(
+            java.util.Arrays.asList(Prefs.GOOGLE_LOGIN_KEYS));
+        java.util.Set<String> wk = new java.util.HashSet<String>(
+            java.util.Arrays.asList(Prefs.WEBDAV_LOGIN_KEYS));
+        check("google login keys cover tokens/email/pkce/cache",
+            gk.containsAll(java.util.Arrays.asList("access_token", "refresh_token",
+                "token_expiry", "account_email", "pkce_verifier", "drive_folder_id"))
+            && gk.size() == Prefs.GOOGLE_LOGIN_KEYS.length);
+        check("webdav login keys cover endpoint/user/password/token/root",
+            wk.containsAll(java.util.Arrays.asList("webdav_endpoint", "webdav_user",
+                "webdav_password", "webdav_token", "webdav_root"))
+            && wk.size() == Prefs.WEBDAV_LOGIN_KEYS.length);
+        java.util.Set<String> overlap = new java.util.HashSet<String>(gk);
+        overlap.retainAll(wk);
+        check("login key lists do not overlap", overlap.isEmpty());
+        check("login key lists keep client_id and mappings",
+            !gk.contains("client_id") && !wk.contains("client_id")
+            && !gk.contains("mappings") && !wk.contains("mappings"));
 
         System.out.println("RESULT pass=" + pass + " fail=" + fail);
         if (fail > 0) System.exit(1);

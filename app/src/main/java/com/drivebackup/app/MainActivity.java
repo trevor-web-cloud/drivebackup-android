@@ -35,6 +35,7 @@ public class MainActivity extends Activity {
 
     private Prefs prefs;
     private EditText driveFolderInput;
+    private CheckBox driveDestBox;
     private CheckBox webDavDestBox;
     private LinearLayout mappingsList;
     private TextView statusView;
@@ -125,9 +126,21 @@ public class MainActivity extends Activity {
         webDavBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { showWebDavDialog(); }
         });
+        // r13-fix6: delete-login-data buttons (user ruling). Each asks
+        // for confirmation first; with nothing stored it just toasts.
+        Button delGoogleBtn = new Button(this);
+        delGoogleBtn.setText("刪除 Google 登入資料");
+        delGoogleBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { confirmClearGoogleLogin(); }
+        });
+        Button delWebDavBtn = new Button(this);
+        delWebDavBtn.setText("刪除 PikPak 登入資料");
+        delWebDavBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { confirmClearWebDavLogin(); }
+        });
         addSection(root, "signin", "步驟 1 · 登入（Google 或 PikPak WebDAV）",
             prefs.getRefreshToken().isEmpty() && !prefs.isWebDavConfigured(),
-            signInBtn, webDavBtn);
+            signInBtn, webDavBtn, delGoogleBtn, delWebDavBtn);
 
         driveFolderInput = new EditText(this);
         driveFolderInput.setHint("新一組的遠端資料夾名稱（例如：手機備份、相機）");
@@ -136,6 +149,7 @@ public class MainActivity extends Activity {
         pickBtn.setText("選擇本機資料夾並新增一組");
         pickBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
+                if (!destinationChosen()) return;
                 pickForDcim = false;
                 Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
                 intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
@@ -155,6 +169,7 @@ public class MainActivity extends Activity {
         dcimBtn.setText("新增 DCIM（相機照片＋影片）");
         dcimBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
+                if (!destinationChosen()) return;
                 pickForDcim = true;
                 Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
                 intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
@@ -170,12 +185,23 @@ public class MainActivity extends Activity {
         dcimHint.setText("DCIM 為相機照片＋影片資料夾（全部檔案都備份，不限格式）。"
             + "首次需在選取器確認 DCIM 一次，之後自動同步免再選；"
             + "遠端資料夾名留空預設 DCIM，目的地依上方勾選。");
+        // r13-fix5: two independent destination checkboxes (user ruling:
+        // both must be checkable at once). Both default checked = dual
+        // backup; each checked destination becomes its own mapping.
+        driveDestBox = new CheckBox(this);
+        driveDestBox.setText("備份到 Google Drive");
+        driveDestBox.setChecked(true);
         webDavDestBox = new CheckBox(this);
-        webDavDestBox.setText("新增的這一組備份到 PikPak WebDAV（不勾＝Google Drive；同一資料夾可各加一組雙備份）");
+        webDavDestBox.setText("備份到 PikPak WebDAV");
+        webDavDestBox.setChecked(true);
+        TextView destHint = new TextView(this);
+        destHint.setTextSize(13);
+        destHint.setText("可同時勾選雙備份，至少勾一項；每個勾選的目的地各建一組。");
         mappingsList = new LinearLayout(this);
         mappingsList.setOrientation(LinearLayout.VERTICAL);
         addSection(root, "folders", "步驟 2 · 備份資料夾（可新增多組）", true,
-            driveFolderInput, webDavDestBox, pickBtn, dcimBtn, dcimHint, mappingsList);
+            driveFolderInput, driveDestBox, webDavDestBox, destHint,
+            pickBtn, dcimBtn, dcimHint, mappingsList);
 
         Button syncBtn = new Button(this);
         syncBtn.setText("立即同步（長按＝忽略 Wi-Fi 強制同步）");
@@ -249,6 +275,48 @@ public class MainActivity extends Activity {
         setContentView(scroll);
     }
 
+    /** r13-fix6: confirm then delete Google login data. */
+    private void confirmClearGoogleLogin() {
+        if (!prefs.hasGoogleLogin()) {
+            Toast.makeText(this, "目前無 Google 登入資料可刪", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        new AlertDialog.Builder(this)
+            .setTitle("刪除 Google 登入資料？")
+            .setMessage("將清除 Google 帳號與授權 token，備份到 Google Drive 的組別"
+                + "將無法同步，需重新登入。備份組設定與雲端檔案不會刪除。")
+            .setNegativeButton("取消", null)
+            .setPositiveButton("刪除", new android.content.DialogInterface.OnClickListener() {
+                @Override public void onClick(android.content.DialogInterface d, int w) {
+                    prefs.clearGoogleLogin();
+                    refreshAll();
+                    Toast.makeText(MainActivity.this, "Google 登入資料已刪除", Toast.LENGTH_SHORT).show();
+                }
+            })
+            .show();
+    }
+
+    /** r13-fix6: confirm then delete PikPak WebDAV login data. */
+    private void confirmClearWebDavLogin() {
+        if (!prefs.hasWebDavLogin()) {
+            Toast.makeText(this, "目前無 PikPak 登入資料可刪", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        new AlertDialog.Builder(this)
+            .setTitle("刪除 PikPak 登入資料？")
+            .setMessage("將清除連接點、帳號、密碼、Token 與遠端根資料夾，備份到"
+                + " PikPak 的組別將無法同步，需重新輸入。備份組設定與雲端檔案不會刪除。")
+            .setNegativeButton("取消", null)
+            .setPositiveButton("刪除", new android.content.DialogInterface.OnClickListener() {
+                @Override public void onClick(android.content.DialogInterface d, int w) {
+                    prefs.clearWebDavLogin();
+                    refreshAll();
+                    Toast.makeText(MainActivity.this, "PikPak 登入資料已刪除", Toast.LENGTH_SHORT).show();
+                }
+            })
+            .show();
+    }
+
     private void refreshAll() {
         refreshStatus();
         refreshMappings();
@@ -303,17 +371,25 @@ public class MainActivity extends Activity {
             JSONObject m = arr.optJSONObject(i);
             if (m == null) continue;
             final String id = m.optString("id");
-            String driveName = m.optString("driveName");
+            final String driveName = m.optString("driveName");
             boolean toWebDav = "webdav".equals(m.optString("dest", "drive"));
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
             TextView tv = new TextView(this);
             tv.setText("第 " + (i + 1) + " 組 → " + (toWebDav
                 ? "PikPak「" + prefs.getWebDavRoot() + "/" + driveName + "」"
-                : "Drive「" + driveName + "」"));
+                : "Google Drive「" + driveName + "」"));
             tv.setTextSize(14);
             tv.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
             row.addView(tv);
+            Button renameBtn = new Button(this);
+            renameBtn.setText("改名");
+            renameBtn.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    showRenameDialog(id, driveName);
+                }
+            });
+            row.addView(renameBtn);
             Button removeBtn = new Button(this);
             removeBtn.setText("移除");
             removeBtn.setOnClickListener(new View.OnClickListener() {
@@ -326,6 +402,64 @@ public class MainActivity extends Activity {
             row.addView(removeBtn);
             mappingsList.addView(row);
         }
+    }
+
+    /**
+     * r13-fix4: rename one group's remote folder. Rename does not move
+     * already-uploaded files; the old folder stays (backup semantics)
+     * and new files go to the new name. WebDAV same-size files already
+     * under the new path are adopted without re-upload.
+     */
+    private void showRenameDialog(final String id, String currentName) {
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(48, 24, 48, 8);
+        final EditText nameInput = new EditText(this);
+        nameInput.setSingleLine(true);
+        nameInput.setText(currentName);
+        nameInput.setSelection(nameInput.getText().length());
+        form.addView(nameInput);
+        TextView note = new TextView(this);
+        note.setText("改名不搬移已上傳檔案，舊資料夾保留；新檔案進新名稱資料夾"
+            + "（WebDAV 同大小檔案自動採用不重傳）。");
+        note.setTextSize(13);
+        note.setPadding(0, 16, 0, 0);
+        form.addView(note);
+        AlertDialog dialog = new AlertDialog.Builder(this)
+            .setTitle("修改目的資料夾名稱")
+            .setView(form)
+            .setPositiveButton("儲存", null)
+            .setNegativeButton("取消", null)
+            .create();
+        dialog.setOnShowListener(new DialogInterface.OnShowListener() {
+            @Override public void onShow(final DialogInterface d) {
+                AlertDialog ad = (AlertDialog) d;
+                ad.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(
+                    new View.OnClickListener() {
+                        @Override public void onClick(View v) {
+                            String name = nameInput.getText().toString();
+                            String error = Prefs.validateRemoteName(name);
+                            if (error != null) {
+                                Toast.makeText(MainActivity.this, error,
+                                    Toast.LENGTH_SHORT).show();
+                                return;
+                            }
+                            if (prefs.renameMapping(id, name)) {
+                                Toast.makeText(MainActivity.this,
+                                    "已改名為「" + name.trim() + "」",
+                                    Toast.LENGTH_SHORT).show();
+                                d.dismiss();
+                                refreshAll();
+                            } else {
+                                Toast.makeText(MainActivity.this,
+                                    "改名失敗：找不到這一組",
+                                    Toast.LENGTH_SHORT).show();
+                            }
+                        }
+                    });
+            }
+        });
+        dialog.show();
     }
 
     @Override
@@ -347,14 +481,33 @@ public class MainActivity extends Activity {
             String driveName = driveFolderInput.getText().toString().trim();
             if (driveName.length() == 0) driveName = pickForDcim ? "DCIM" : guessTreeName(uri);
             pickForDcim = false;
-            boolean toWebDav = webDavDestBox != null && webDavDestBox.isChecked();
-            prefs.addMapping(uri.toString(), driveName, toWebDav ? "webdav" : "drive");
+            String[] dests = Prefs.expandDestinations(
+                driveDestBox != null && driveDestBox.isChecked(),
+                webDavDestBox != null && webDavDestBox.isChecked());
+            StringBuilder added = new StringBuilder();
+            for (String dest : dests) {
+                prefs.addMapping(uri.toString(), driveName, dest);
+                if (added.length() > 0) added.append("＋");
+                added.append("webdav".equals(dest)
+                    ? "PikPak「" + prefs.getWebDavRoot() + "/" + driveName + "」"
+                    : "Google Drive「" + driveName + "」");
+            }
             driveFolderInput.setText("");
-            Toast.makeText(this, "已新增一組 → " + (toWebDav
-                ? "PikPak「" + prefs.getWebDavRoot() + "/" + driveName + "」"
-                : "Drive「" + driveName + "」"), Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "已新增 " + dests.length + " 組 → " + added,
+                Toast.LENGTH_SHORT).show();
             refreshAll();
         }
+    }
+
+    /** r13-fix5: at least one destination must be checked to add. */
+    private boolean destinationChosen() {
+        boolean any = (driveDestBox != null && driveDestBox.isChecked())
+            || (webDavDestBox != null && webDavDestBox.isChecked());
+        if (!any) {
+            Toast.makeText(this, "請至少勾選一個備份目的地（Google Drive 或 PikPak WebDAV）",
+                Toast.LENGTH_LONG).show();
+        }
+        return any;
     }
 
     /** Best-effort display name from a tree Uri's last path segment. */

@@ -145,7 +145,7 @@ public class SyncEngine {
                 if (!mappingRootDriveId.equals(cachedId)) {
                     prefs.updateMappingDriveId(mappingId, mappingRootDriveId);
                 }
-                if (listener != null) listener.onLog("同步資料夾 → Drive「" + driveName + "」");
+                if (listener != null) listener.onLog("同步資料夾 → Google Drive「" + driveName + "」");
                 folderIdCache.clear();
                 folderIdCache.put("", mappingRootDriveId);
             }

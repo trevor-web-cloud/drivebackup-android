@@ -63,10 +63,27 @@ public class Prefs {
         return addMapping(treeUri, driveName, "drive");
     }
 
+    /**
+     * r13-fix5: expand the two destination checkboxes into the list of
+     * destinations to create mappings for. Both checked (the default)
+     * yields dual backup; neither yields an empty list, which the UI
+     * rejects before opening the picker. Pure function for testing.
+     */
+    public static String[] expandDestinations(boolean toDrive, boolean toWebDav) {
+        if (toDrive && toWebDav) return new String[]{"drive", "webdav"};
+        if (toDrive) return new String[]{"drive"};
+        if (toWebDav) return new String[]{"webdav"};
+        return new String[0];
+    }
+
     /** r13: adds a mapping with an explicit destination ("drive"/"webdav"). */
     public String addMapping(String treeUri, String driveName, String dest) {
         JSONArray arr = getMappings();
-        String id = "m" + System.currentTimeMillis();
+        // fix5: dual-destination adds create two mappings back to back;
+        // the id must not collide within the same millisecond, so it
+        // carries the destination and a nanoTime suffix.
+        String id = "m" + System.currentTimeMillis() + "-" + dest
+            + "-" + (System.nanoTime() % 100000);
         try {
             JSONObject m = new JSONObject();
             m.put("id", id);
@@ -111,6 +128,46 @@ public class Prefs {
             }
         }
         setMappings(arr);
+    }
+
+    /**
+     * r13-fix4: validate a remote folder name for rename. Returns an
+     * error message, or null when valid. Pure function (desktop-tested):
+     * non-empty after trim, no "/" (single folder level only).
+     */
+    public static String validateRemoteName(String name) {
+        String n = name == null ? "" : name.trim();
+        if (n.length() == 0) return "名稱不可空白";
+        if (n.contains("/")) return "名稱不可含「/」";
+        return null;
+    }
+
+    /**
+     * r13-fix4: rename one mapping's remote folder. Only driveName
+     * changes; the mapping id (and therefore every sync-state key)
+     * stays, so unchanged files keep being skipped and already-uploaded
+     * files are neither moved nor deleted (backup semantics: the old
+     * folder stays). The cached Drive folder id is cleared so the next
+     * Drive sync resolves/creates the new name instead of reusing the
+     * old folder. Returns false when the name is invalid or id unknown.
+     */
+    public boolean renameMapping(String id, String newName) {
+        if (validateRemoteName(newName) != null) return false;
+        String name = newName.trim();
+        JSONArray arr = getMappings();
+        boolean found = false;
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject m = arr.optJSONObject(i);
+            if (m != null && id.equals(m.optString("id"))) {
+                try {
+                    m.put("driveName", name);
+                    m.put("driveId", "");
+                } catch (Exception ignored) { }
+                found = true;
+            }
+        }
+        if (found) setMappings(arr);
+        return found;
     }
 
     // Secrets (tokens, PKCE verifier) are stored Keystore-encrypted.
@@ -210,5 +267,70 @@ public class Prefs {
         return getWebDavUser().length() > 0
             && getWebDavPassword().length() > 0
             && getWebDavToken().length() > 0;
+    }
+
+    // r13-fix6: delete-login-data support (step 1). Secrets are
+    // Keystore-encrypted values inside these prefs, so removing the
+    // key removes the secret; SecureStore holds only the shared
+    // encryption key, which stays for any remaining secrets.
+    // client_id is app configuration, not login data, and is kept so
+    // signing in again needs no re-setup. Key lists are constants so
+    // desktop tests can assert their completeness.
+    public static final String[] GOOGLE_LOGIN_KEYS = {
+        "access_token", "refresh_token", "token_expiry",
+        "account_email", "pkce_verifier", "drive_folder_id"
+    };
+    public static final String[] WEBDAV_LOGIN_KEYS = {
+        "webdav_endpoint", "webdav_user", "webdav_password",
+        "webdav_token", "webdav_root"
+    };
+
+    /** True when any Google login data is stored. */
+    public boolean hasGoogleLogin() {
+        for (String k : GOOGLE_LOGIN_KEYS) if (sp.contains(k)) return true;
+        return false;
+    }
+
+    /** True when any PikPak WebDAV login data is stored. */
+    public boolean hasWebDavLogin() {
+        for (String k : WEBDAV_LOGIN_KEYS) if (sp.contains(k)) return true;
+        return false;
+    }
+
+    /**
+     * r13-fix6: delete Google login data (account email, OAuth
+     * access/refresh tokens, PKCE verifier). Cached Drive folder ids
+     * in mappings are also cleared so signing in with a different
+     * account cannot reuse the previous account's folder ids; the
+     * next sync resolves folders by name again. Backup groups and
+     * cloud files are untouched.
+     */
+    public void clearGoogleLogin() {
+        SharedPreferences.Editor e = sp.edit();
+        for (String k : GOOGLE_LOGIN_KEYS) e.remove(k);
+        e.apply();
+        JSONArray arr = getMappings();
+        boolean changed = false;
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject m = arr.optJSONObject(i);
+            if (m != null && !"webdav".equals(m.optString("dest", "drive"))
+                    && m.optString("driveId").length() > 0) {
+                try { m.put("driveId", ""); } catch (Exception ignored) { }
+                changed = true;
+            }
+        }
+        if (changed) setMappings(arr);
+    }
+
+    /**
+     * r13-fix6: delete PikPak WebDAV login data (endpoint, account,
+     * password, token, remote root). Afterwards the login dialog
+     * shows the prefilled defaults again with no "saved" hints.
+     * Backup groups and cloud files are untouched.
+     */
+    public void clearWebDavLogin() {
+        SharedPreferences.Editor e = sp.edit();
+        for (String k : WEBDAV_LOGIN_KEYS) e.remove(k);
+        e.apply();
     }
 }
